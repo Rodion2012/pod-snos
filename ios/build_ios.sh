@@ -15,6 +15,7 @@ xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=1
   -lm -o "$APP/PodSnos"
 cp ios/Info.plist "$APP/Info.plist"
 cp ios/Icon-60@2x.png ios/Icon-60@3x.png "$APP/"
+cp -R ios/ru.lproj ios/en.lproj "$APP/"
 echo -n "APPL????" > "$APP/PkgInfo"
 codesign -f -s - "$APP" || true
 (cd build && zip -qr PodSnos.ipa Payload)

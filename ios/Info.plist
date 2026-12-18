@@ -2,12 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>ru</string><string>en</string></array>
     <key>CFBundleExecutable</key><string>PodSnos</string>
     <key>CFBundleIdentifier</key><string>ru.podsnos.game</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>Под снос</string>
-    <key>CFBundleDisplayName</key><string>Под снос</string>
+    <key>CFBundleName</key><string>PodSnos</string>
+    <key>CFBundleDisplayName</key><string>PodSnos</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.13</string>
     <key>CFBundleVersion</key><string>13</string>
