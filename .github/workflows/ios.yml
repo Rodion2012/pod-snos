@@ -2,6 +2,8 @@ name: iOS IPA
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
@@ -12,3 +14,9 @@ jobs:
         with:
           name: PodSnos-ipa
           path: build/PodSnos.ipa
+      - name: Выложить IPA в релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipa-latest --yes --cleanup-tag || true
+          gh release create ipa-latest build/PodSnos.ipa --title "Под снос (iPhone)" --notes "Неподписанный IPA: ставится через Sideloadly или AltStore."
