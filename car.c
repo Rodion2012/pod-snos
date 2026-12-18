@@ -1,0 +1,555 @@
+/* Машины. Припаркованная — это обычные кубики мира; стоит сесть в неё или взорвать рядом,
+   она превращается в твёрдое тело на четырёх колёсах с подвеской. Бьётся, мнётся, горит, тонет. */
+#include "core.h"
+
+#define SPRING 2.85f /* длина луча подвески: 2.5 до земли и ход пружины */
+#define MOUNT 2.5f
+
+static inline void mv(const float *m, const float *v, float *o) {
+    for (int k = 0; k < 3; k++) o[k] = m[k * 3] * v[0] + m[k * 3 + 1] * v[1] + m[k * 3 + 2] * v[2];
+}
+static inline void mtv(const float *m, const float *v, float *o) {
+    for (int k = 0; k < 3; k++) o[k] = m[k] * v[0] + m[3 + k] * v[1] + m[6 + k] * v[2];
+}
+static inline float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static inline void cross(const float *a, const float *b, float *o) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+void car_model(uint8_t m[CAR_D][CAR_H][CAR_W], uint8_t paint) {
+    memset(m, AIR, CAR_D * CAR_H * CAR_W);
+#define C(a0, y0, b0, a1, y1, b1, mat) \
+    for (int b = b0; b <= b1; b++) for (int y = y0; y <= y1; y++) for (int a = a0; a <= a1; a++) m[b][y][a] = mat
+    for (int w = 1; w <= 11; w += 10) {
+        C(0, 0, w, 0, 1, w + 2, BLACK);
+        C(6, 0, w, 6, 1, w + 2, BLACK);
+        C(1, 1, w + 1, 5, 1, w + 1, METAL);
+    }
+    C(0, 2, 0, 6, 3, 14, paint);
+    C(0, 4, 4, 6, 5, 11, GLASS);
+    C(1, 4, 5, 5, 5, 10, AIR);
+    C(0, 4, 4, 0, 5, 4, paint);
+    C(6, 4, 4, 6, 5, 4, paint);
+    C(0, 4, 11, 0, 5, 11, paint);
+    C(6, 4, 11, 6, 5, 11, paint);
+    C(0, 6, 4, 6, 6, 11, paint);
+    C(1, 3, 0, 1, 3, 0, LAMPGLASS);
+    C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+    C(1, 3, 14, 1, 3, 14, RED);
+    C(5, 3, 14, 5, 3, 14, RED);
+    C(2, 2, 0, 4, 2, 0, BLACK);
+    C(2, 4, 8, 2, 4, 8, DARKWOOD); /* кресла */
+    C(4, 4, 8, 4, 4, 8, DARKWOOD);
+#undef C
+}
+
+/* клетка модели (a, b) припаркованной машины в мире */
+static void grid_cell(const Car *c, int a, int b, int *x, int *z) {
+    switch (c->heading) {
+    case 0: *x = c->x + a; *z = c->z + b; break;
+    case 1: *x = c->x + b; *z = c->z + CAR_W - 1 - a; break;
+    case 2: *x = c->x + CAR_W - 1 - a; *z = c->z + CAR_D - 1 - b; break;
+    default: *x = c->x + CAR_D - 1 - b; *z = c->z + a; break;
+    }
+}
+
+int car_register(World *w, int x, int z, uint8_t paint, int heading) {
+    int slot = -1;
+    for (int k = 0; k < w->ncar; k++)
+        if (w->car[k].state == CAR_NONE && !w->car[k].driven) { slot = k; break; }
+    if (slot < 0) {
+        if (w->ncar >= MAX_CARS) return -1;
+        slot = w->ncar++;
+    }
+    Car *c = &w->car[slot];
+    memset(c, 0, sizeof *c);
+    c->state = CAR_PARKED;
+    c->paint = paint;
+    c->heading = (uint8_t)heading;
+    c->x = x;
+    c->z = z;
+    c->hp = 100;
+    c->wheels = 15;
+    c->body = -1;
+    return slot;
+}
+
+void car_place(World *w, int i) {
+    static uint8_t m[CAR_D][CAR_H][CAR_W];
+    const Car *c = &w->car[i];
+    car_model(m, c->paint);
+    for (int b = 0; b < CAR_D; b++)
+        for (int y = 0; y < CAR_H; y++)
+            for (int a = 0; a < CAR_W; a++) {
+                if (m[b][y][a] == AIR) continue;
+                int x, z;
+                grid_cell(c, a, b, &x, &z);
+                set_voxel(w, x, GROUND + y, z, m[b][y][a]);
+            }
+}
+
+static void yaw_quat(float yaw, float q[4]) {
+    q[0] = q[2] = 0;
+    q[1] = sinf(yaw * 0.5f);
+    q[3] = cosf(yaw * 0.5f);
+}
+/* где начало сетки модели в мире при таком повороте */
+static void grid_origin(const Car *c, float o[3]) {
+    o[0] = (float)c->x + (c->heading == 2 ? CAR_W : c->heading == 3 ? CAR_D : 0);
+    o[1] = GROUND;
+    o[2] = (float)c->z + (c->heading == 1 ? CAR_W : c->heading == 2 ? CAR_D : 0);
+}
+
+bool car_wake(World *w, int i) {
+    static uint8_t m[CAR_D][CAR_H][CAR_W];
+    static uint8_t vox[CAR_W * CAR_H * CAR_D];
+    Car *c = &w->car[i];
+    if (c->state != CAR_PARKED) return c->state == CAR_LIVE;
+    car_model(m, c->paint);
+    int all = 0, here = 0;
+    memset(vox, AIR, sizeof vox);
+    for (int b = 0; b < CAR_D; b++)
+        for (int y = 0; y < CAR_H; y++)
+            for (int a = 0; a < CAR_W; a++) {
+                if (m[b][y][a] == AIR) continue;
+                all++;
+                int x, z;
+                grid_cell(c, a, b, &x, &z);
+                if (get_voxel(w, x, GROUND + y, z) != m[b][y][a]) continue;
+                vox[a + y * CAR_W + b * CAR_W * CAR_H] = m[b][y][a];
+                here++;
+            }
+    if (here < all * 2 / 5) { /* от машины мало что осталось: пусть лежит как есть */
+        c->state = CAR_NONE;
+        return false;
+    }
+    for (int b = 0; b < CAR_D; b++)
+        for (int y = 0; y < CAR_H; y++)
+            for (int a = 0; a < CAR_W; a++) {
+                if (!vox[a + y * CAR_W + b * CAR_W * CAR_H]) continue;
+                int x, z;
+                grid_cell(c, a, b, &x, &z);
+                w->v[IDX(x, GROUND + y, z)] = AIR;
+            }
+    float origin[3], q[4];
+    grid_origin(c, origin);
+    yaw_quat((float)c->heading * 1.5707963f, q);
+    c->body = body_spawn(w, vox, CAR_W, CAR_H, CAR_D, origin, q, i + 1);
+    c->state = CAR_LIVE;
+    c->hp = 100.0f * here / all;
+    c->still = 0;
+    w->dirty = true;
+    return true;
+}
+
+static Body *body_of(World *w, int i) {
+    Car *c = &w->car[i];
+    if (c->state != CAR_LIVE) return 0;
+    Body *b = &w->body[c->body];
+    return b->used && b->car == i + 1 ? b : 0;
+}
+
+bool car_center(const World *w, int i, float out[3]) {
+    const Car *c = &w->car[i];
+    if (c->state == CAR_PARKED) {
+        bool turned = c->heading & 1;
+        out[0] = c->x + (turned ? CAR_D : CAR_W) * 0.5f;
+        out[1] = GROUND + 3.5f;
+        out[2] = c->z + (turned ? CAR_W : CAR_D) * 0.5f;
+        return true;
+    }
+    if (c->state != CAR_LIVE) return false;
+    const Body *b = &w->body[c->body];
+    if (!b->used || b->car != i + 1) return false;
+    for (int k = 0; k < 3; k++) out[k] = (b->lo[k] + b->hi[k]) * 0.5f;
+    return true;
+}
+
+static void world_of(const Body *b, float x, float y, float z, float out[3]) {
+    float l[3] = {x - b->com[0], y - b->com[1], z - b->com[2]};
+    mv(b->rot, l, out);
+    for (int k = 0; k < 3; k++) out[k] += b->pos[k];
+}
+
+static bool solid_under(const World *w, const Body *self, const float p[3], bool *world) {
+    *world = false;
+    if (p[1] < GROUND) { *world = true; return true; }
+    if (get_voxel(w, (int)floorf(p[0]), (int)floorf(p[1]), (int)floorf(p[2])) != AIR) { *world = true; return true; }
+    for (int i = 0; i < MAX_BODIES; i++) {
+        const Body *b = &w->body[i];
+        if (!b->used || b == self || p[0] < b->lo[0] || p[0] > b->hi[0] || p[1] < b->lo[1] || p[1] > b->hi[1] || p[2] < b->lo[2] || p[2] > b->hi[2])
+            continue;
+        float rel[3] = {p[0] - b->pos[0], p[1] - b->pos[1], p[2] - b->pos[2]}, l[3];
+        mtv(b->rot, rel, l);
+        int x = (int)floorf(l[0] + b->com[0]), y = (int)floorf(l[1] + b->com[1]), z = (int)floorf(l[2] + b->com[2]);
+        if (x >= 0 && y >= 0 && z >= 0 && x < b->w && y < b->h && z < b->d && b->vox[x + y * b->w + z * b->w * b->h]) return true;
+    }
+    return false;
+}
+
+static const float WHEEL[4][2] = {{0.6f, 2.5f}, {6.4f, 2.5f}, {0.6f, 12.5f}, {6.4f, 12.5f}};
+
+/* расстояние от крепления колеса до опоры вдоль «низа» машины; SPRING — колесо в воздухе */
+static float wheel_ray(const World *w, const Body *b, int wheel, const float up[3], float mount[3]) {
+    world_of(b, WHEEL[wheel][0], MOUNT, WHEEL[wheel][1], mount);
+    for (float d = 0.6f; d < SPRING; d += 0.12f) {
+        float p[3] = {mount[0] - up[0] * d, mount[1] - up[1] * d, mount[2] - up[2] * d};
+        bool world;
+        if (!solid_under(w, b, p, &world)) continue;
+        if (world && up[1] > 0.5f) { /* точная высота верха клетки */
+            float exact = (mount[1] - (floorf(p[1]) + 1)) / up[1];
+            if (p[1] < GROUND) exact = (mount[1] - GROUND) / up[1];
+            return clampf(exact, 0.6f, d);
+        }
+        return d;
+    }
+    return SPRING;
+}
+
+bool car_supported(const World *w, const Body *b) {
+    float up[3] = {b->rot[1], b->rot[4], b->rot[7]}, mount[3];
+    int on = 0;
+    for (int k = 0; k < 4; k++) on += wheel_ray(w, b, k, up, mount) < SPRING;
+    return on >= 2;
+}
+
+static void impulse(Body *b, const float r[3], const float j[3]) {
+    float t[3], dw[3];
+    for (int k = 0; k < 3; k++) b->vel[k] += j[k] * b->inv_mass;
+    cross(r, j, t);
+    mv(b->inv_world, t, dw);
+    for (int k = 0; k < 3; k++) b->ang[k] += dw[k];
+}
+static float heft(const Body *b, const float r[3], const float n[3]) {
+    float rn[3], t[3], u[3];
+    cross(r, n, rn);
+    mv(b->inv_world, rn, t);
+    cross(t, r, u);
+    return 1.0f / (b->inv_mass + dot(n, u));
+}
+
+/* с какой скорости машина прошибает материал */
+static float ram_speed(uint8_t m) {
+    switch (m) {
+    case GLASS: case LAMP: case LAMPGLASS: case LEAF: return 6;
+    case WOOD: case DARKWOOD: case PARQUET: case BOOKS: case GOODS: case CARPET: case BARREL: return 10;
+    case CONCRETE: return 27;
+    case METAL: return 36;
+    case BRICK: case TILE: return 17;
+    case TRUNK: return 22;
+    default: return 14;
+    }
+}
+
+/* на скорости машина проламывает клетки, в которые вот-вот въедет */
+static void ram(World *w, int i, Body *b) {
+    Car *c = &w->car[i];
+    float speed = sqrtf(dot(b->vel, b->vel));
+    if (speed < 7) return;
+    float ahead = 0.05f;
+    int lo[3], hi[3];
+    for (int k = 0; k < 3; k++) {
+        float a = b->vel[k] * ahead;
+        lo[k] = (int)floorf(b->lo[k] + (a < 0 ? a : 0));
+        hi[k] = (int)floorf(b->hi[k] + (a > 0 ? a : 0));
+    }
+    if (lo[1] < GROUND) lo[1] = GROUND;
+    float weight = 0, at[3] = {0};
+    int broken = 0;
+    uint8_t what = AIR;
+    for (int y = lo[1]; y <= hi[1] && broken < 90; y++)
+        for (int z = lo[2]; z <= hi[2]; z++)
+            for (int x = lo[0]; x <= hi[0]; x++) {
+                uint8_t m = get_voxel(w, x, y, z);
+                if (m == AIR || speed < ram_speed(m)) continue;
+                float rel[3] = {x + 0.5f - b->vel[0] * ahead - b->pos[0], y + 0.5f - b->vel[1] * ahead - b->pos[1],
+                                z + 0.5f - b->vel[2] * ahead - b->pos[2]}, l[3];
+                mtv(b->rot, rel, l);
+                for (int k = 0; k < 3; k++) l[k] += b->com[k];
+                if (l[0] < -0.4f || l[0] > CAR_W + 0.4f || l[1] < 1.9f || l[1] > CAR_H + 0.4f || l[2] < -0.4f || l[2] > CAR_D + 0.4f) continue;
+                break_voxel(w, IDX(x, y, z));
+                broken++;
+                weight += m == CONCRETE ? 2.4f : m == BRICK || m == TILE ? 2.0f : m == METAL ? 3.0f : m == GLASS || m == LEAF ? 0.3f : 0.8f;
+                at[0] += x + 0.5f; at[1] += y + 0.5f; at[2] += z + 0.5f;
+                what = m;
+            }
+    if (!broken) return;
+    w->dirty = true;
+    for (int k = 0; k < 3; k++) at[k] /= (float)broken;
+    float keep = clampf(1 - weight * 1.1f / b->mass, 0.7f, 1);
+    for (int k = 0; k < 3; k++) b->vel[k] *= keep;
+    c->hp -= weight * speed * 0.0022f;
+    if (broken > 3) {
+        emit(w, EV_BREAK, at, clampf(speed / 30, 0.3f, 1), what);
+        puff(w, at, 3.0f, 1.3f, false);
+    }
+    if (weight > 6 && c->hit_wait <= 0 && speed > 16) { /* мнётся нос (или корма, если задом) */
+        float front[3] = {b->rot[2], b->rot[5], b->rot[8]};
+        float end = dot(front, b->vel) < 0 ? 0.3f : CAR_D - 0.3f, p[3];
+        world_of(b, 0.5f + rng_f(w) * 6, 2.5f + rng_f(w) * 1.5f, end, p);
+        c->hit_wait = 0.3f;
+        car_carve(w, c->body, p, 1.0f + speed / 40, 0);
+    }
+}
+
+void car_forces(World *w, float dt) {
+    for (int i = 0; i < w->ncar; i++) {
+        Car *c = &w->car[i];
+        Body *b = body_of(w, i);
+        if (!b) continue;
+        if (c->driven) { b->asleep = false; b->still = 0; }
+        if (b->asleep) { c->grounded = 4; continue; }
+        float up[3] = {b->rot[1], b->rot[4], b->rot[7]};
+        float fwd[3] = {-b->rot[2], -b->rot[5], -b->rot[8]};
+        float right[3];
+        cross(up, fwd, right);
+        float target = c->steer * 0.62f / (1 + fabsf(c->speed) / 34.0f);
+        c->angle += clampf(target - c->angle, -3 * dt, 3 * dt);
+        float mass = b->mass, spring = mass * 32.0f / 1.4f, damp = mass * 2.2f;
+        bool engine = c->driven && !c->dead && c->flooded < 0.7f;
+        int on = 0;
+        for (int k = 0; k < 4; k++) {
+            if (!(c->wheels & (1 << k))) continue;
+            float mount[3], d = wheel_ray(w, b, k, up, mount);
+            if (d >= SPRING) continue;
+            on++;
+            float arm[3], vel[3];
+            for (int n = 0; n < 3; n++) arm[n] = mount[n] - b->pos[n];
+            cross(b->ang, arm, vel);
+            for (int n = 0; n < 3; n++) vel[n] += b->vel[n];
+            float force = clampf(spring * (SPRING - d) - damp * dot(vel, up), 0, mass * 48), j[3];
+            for (int n = 0; n < 3; n++) j[n] = up[n] * force * dt;
+            impulse(b, arm, j);
+            /* шина: точка приложения на высоте центра тяжести, чтобы не опрокидывало в поворотах */
+            float cp[3], r[3];
+            for (int n = 0; n < 3; n++) cp[n] = mount[n] - up[n] * d - b->pos[n];
+            float h = dot(cp, up);
+            for (int n = 0; n < 3; n++) r[n] = cp[n] - up[n] * h;
+            float a = k < 2 ? c->angle : 0, dir[3], side[3];
+            for (int n = 0; n < 3; n++) dir[n] = fwd[n] * cosf(a) + right[n] * sinf(a);
+            cross(up, dir, side);
+            cross(b->ang, r, vel);
+            for (int n = 0; n < 3; n++) vel[n] += b->vel[n];
+            float vs = dot(vel, side), vf = dot(vel, dir);
+            float grip = c->handbrake && k >= 2 ? 0.45f : 1.7f;
+            float limit = grip * (force > mass * 6 ? force : mass * 6) * dt;
+            float js = clampf(-vs * heft(b, r, side) * 0.18f, -limit, limit);
+            float drive = 0, hold = 0; /* разгон и торможение, клеток в секунду за секунду */
+            if (!c->driven) hold = 30;
+            else if (c->handbrake && k >= 2) hold = 40;
+            else if (engine && c->gas > 0.08f) {
+                if (vf < -2) hold = 48 * c->gas;
+                else drive = 26 * c->gas * clampf(1 - vf / 52, 0, 1);
+            } else if (engine && c->gas < -0.08f) {
+                if (vf > 2) hold = -48 * c->gas;
+                else drive = 18 * c->gas * clampf(1 + vf / 18, 0, 1);
+            } else hold = 5;
+            float jf = drive * mass * 0.25f * dt;
+            if (hold > 0) jf = clampf(-vf, -hold * dt, hold * dt) * mass * 0.25f;
+            for (int n = 0; n < 3; n++) j[n] = side[n] * js + dir[n] * jf;
+            impulse(b, r, j);
+        }
+        c->grounded = (float)on;
+        if (on >= 3) { /* гасим лишнее вращение, чтобы не крутило волчком */
+            float spin = dot(b->ang, up);
+            float extra = spin * clampf(dt * (c->handbrake ? 0.3f : 1.6f), 0, 1);
+            for (int n = 0; n < 3; n++) b->ang[n] -= up[n] * extra;
+        }
+        ram(w, i, b);
+        if (!(b = body_of(w, i))) continue;
+        /* брошенная машина засыпает на колёсах */
+        if (!c->driven && on >= 3 && dot(b->vel, b->vel) < 0.6f && dot(b->ang, b->ang) < 0.05f) c->still += dt;
+        else c->still = 0;
+        if (c->still > 0.8f) {
+            b->asleep = true;
+            memset(b->vel, 0, 12);
+            memset(b->ang, 0, 12);
+        }
+    }
+}
+
+static int wheel_bits(const Body *b) {
+    int bits = 0;
+    for (int k = 0; k < 4; k++) {
+        int a = k & 1 ? 6 : 0, z0 = k < 2 ? 1 : 11, n = 0;
+        for (int z = z0; z < z0 + 3; z++)
+            for (int y = 0; y < 2; y++) n += b->vox[a + y * b->w + z * b->w * b->h] != AIR;
+        if (n >= 3) bits |= 1 << k;
+    }
+    return bits;
+}
+
+/* удар по машине: вмятина, царапины; отвалившиеся куски разлетаются */
+void car_carve(World *w, int index, const float at[3], float r, const float push[3]) {
+    Body *b = &w->body[index];
+    if (!b->used || !b->car) return;
+    int i = b->car - 1;
+    Car *c = &w->car[i];
+    if (c->boom) return; /* свой же взрыв не должен стереть остов */
+    float rel[3], l[3];
+    for (int k = 0; k < 3; k++) rel[k] = at[k] - b->pos[k];
+    mtv(b->rot, rel, l);
+    for (int k = 0; k < 3; k++) l[k] += b->com[k];
+    int removed = 0;
+    for (int z = 0; z < b->d; z++)
+        for (int y = 0; y < b->h; y++)
+            for (int x = 0; x < b->w; x++) {
+                uint8_t *v = &b->vox[x + y * b->w + z * b->w * b->h];
+                if (*v == AIR) continue;
+                float dx = x + 0.5f - l[0], dy = y + 0.5f - l[1], dz = z + 0.5f - l[2], d2 = dx * dx + dy * dy + dz * dz;
+                float k = *v == GLASS ? 1.7f : *v == METAL ? 0.7f : 1.0f;
+                if (d2 > r * r * k * k) {
+                    if (d2 < (r + 1.3f) * (r + 1.3f) && *v == c->paint && rng_next(w) % 4 == 0) *v = METAL; /* содрана краска */
+                    continue;
+                }
+                float p[3];
+                world_of(b, x + 0.5f, y + 0.5f, z + 0.5f, p);
+                if (rng_next(w) % 3 == 0) spawn_debris(w, p, *v, at, r * 3.0f);
+                *v = AIR;
+                removed++;
+            }
+    b->asleep = false;
+    b->still = 0;
+    c->still = 0;
+    if (push) {
+        float arm[3];
+        for (int k = 0; k < 3; k++) arm[k] = at[k] - b->pos[k];
+        impulse(b, arm, push);
+    }
+    if (!removed) {
+        b->version = ++w->version;
+        return;
+    }
+    c->hp -= removed * 0.12f;
+    /* оставляем самый большой связный кусок, остальное рассыпается */
+    static uint8_t mark[CAR_W * CAR_H * CAR_D];
+    static int16_t stack[CAR_W * CAR_H * CAR_D];
+    const int n = CAR_W * CAR_H * CAR_D;
+    memset(mark, 0, sizeof mark);
+    int label = 0, best = 0, best_size = 0;
+    for (int s = 0; s < n; s++) {
+        if (!b->vox[s] || mark[s]) continue;
+        label = label < 250 ? label + 1 : 250;
+        int sp = 0, count = 0;
+        stack[sp++] = (int16_t)s;
+        mark[s] = (uint8_t)label;
+        while (sp) {
+            int q = stack[--sp], x = q % CAR_W, y = q / CAR_W % CAR_H, z = q / (CAR_W * CAR_H);
+            count++;
+            const int nb[6] = {x > 0 ? q - 1 : -1, x < CAR_W - 1 ? q + 1 : -1, y > 0 ? q - CAR_W : -1, y < CAR_H - 1 ? q + CAR_W : -1,
+                               z > 0 ? q - CAR_W * CAR_H : -1, z < CAR_D - 1 ? q + CAR_W * CAR_H : -1};
+            for (int k = 0; k < 6; k++)
+                if (nb[k] >= 0 && b->vox[nb[k]] && !mark[nb[k]]) {
+                    mark[nb[k]] = (uint8_t)label;
+                    stack[sp++] = (int16_t)nb[k];
+                }
+        }
+        if (count > best_size) { best_size = count; best = label; }
+    }
+    int loose = 0;
+    for (int s = 0; s < n; s++)
+        if (b->vox[s] && mark[s] != best) {
+            if (loose++ % 2 == 0) {
+                float p[3];
+                world_of(b, s % CAR_W + 0.5f, s / CAR_W % CAR_H + 0.5f, s / (CAR_W * CAR_H) + 0.5f, p);
+                spawn_debris(w, p, b->vox[s], at, 9);
+            }
+            b->vox[s] = AIR;
+        }
+    c->wheels = (uint8_t)wheel_bits(b);
+    if (best_size < 60) { /* разнесло в щепки */
+        free(b->vox);
+        free(b->pts);
+        b->vox = 0;
+        b->pts = 0;
+        b->used = false;
+        c->state = CAR_NONE;
+        return;
+    }
+    body_reshape(w, index);
+}
+
+/* взрыв рядом: припаркованные оживают, всем достаётся урон */
+void car_blast(World *w, const float at[3], float r) {
+    for (int i = 0; i < w->ncar; i++) {
+        Car *c = &w->car[i];
+        float m[3];
+        if (!car_center(w, i, m)) continue;
+        float dx = m[0] - at[0], dy = m[1] - at[1], dz = m[2] - at[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d > r * 2.0f + 5) continue;
+        if (c->state == CAR_PARKED && !car_wake(w, i)) continue;
+        float reach = r * 2.0f + 3;
+        if (d < reach) c->hp -= (1 - d / reach) * r * 9;
+    }
+}
+
+/* удар о стену или упавшим куском (из расчёта столкновений) */
+void car_hit(World *w, int i, const float at[3], float speed) {
+    Car *c = &w->car[i];
+    if (speed < 11 || c->hit_wait > 0 || !body_of(w, i)) return;
+    c->hit_wait = 0.25f;
+    c->hp -= (speed - 11) * 1.1f;
+    car_carve(w, c->body, at, 0.9f + (speed - 11) / 16, 0);
+}
+
+static void explode(World *w, int i) {
+    Car *c = &w->car[i];
+    Body *b = body_of(w, i);
+    if (!b) return;
+    c->dead = true;
+    for (int s = 0; s < b->w * b->h * b->d; s++) {
+        uint8_t *v = &b->vox[s];
+        if (*v == c->paint) *v = rng_next(w) % 3 ? BLACK : DARKWOOD;
+        else if (*v == GLASS || *v == LAMPGLASS) *v = AIR;
+    }
+    body_reshape(w, c->body);
+    float at[3] = {(b->lo[0] + b->hi[0]) * 0.5f, b->lo[1] + 1.5f, (b->lo[2] + b->hi[2]) * 0.5f};
+    b->vel[1] += 14;
+    b->ang[0] += rng_f(w) * 2 - 1;
+    b->ang[2] += rng_f(w) * 2 - 1;
+    c->boom = true;
+    blast(w, at, 5.5f);
+    after_damage(w);
+    c->boom = false;
+}
+
+void car_update(World *w, float dt) {
+    for (int i = 0; i < w->ncar; i++) {
+        Car *c = &w->car[i];
+        if (c->state != CAR_LIVE) continue;
+        Body *b = body_of(w, i);
+        if (!b) { c->state = CAR_NONE; continue; }
+        c->hit_wait -= dt;
+        float fwd[3] = {-b->rot[2], -b->rot[5], -b->rot[8]};
+        c->speed = dot(fwd, b->vel);
+        if (b->wet > 0.42f) c->flooded = clampf(c->flooded + dt * 0.3f, 0, 1);
+        if (c->hp < 0) c->hp = 0;
+        if (!c->dead && c->hp <= 0) {
+            explode(w, i);
+            continue;
+        }
+        if (c->hp < 45 && b->wet < 0.3f) {
+            c->smoke_wait -= dt;
+            if (c->smoke_wait <= 0) {
+                c->smoke_wait = c->dead ? 0.35f : 0.05f + c->hp * 0.005f;
+                float p[3];
+                world_of(b, 3.5f, 4.5f, 2.0f, p);
+                puff(w, p, 1.5f, 0.6f, c->hp < 20 && !c->dead && rng_next(w) % 2);
+            }
+        }
+        /* перевернулись с водителем — ставим обратно на колёса */
+        if (c->driven && b->rot[4] < 0.35f && dot(b->vel, b->vel) < 25) c->over += dt;
+        else c->over = 0;
+        if (c->over > 1.4f) {
+            float yaw = atan2f(b->rot[2], b->rot[8]);
+            yaw_quat(yaw, b->q);
+            b->pos[1] += 3.5f;
+            memset(b->vel, 0, 12);
+            memset(b->ang, 0, 12);
+            c->over = 0;
+            body_reshape(w, c->body);
+        }
+    }
+}
