@@ -249,12 +249,14 @@ void gpu_shutdown(void) {
 #ifdef __APPLE__
     ios_gl_destroy();
 #endif
+#ifndef __APPLE__
     if (G.display) {
         eglMakeCurrent(G.display, 0, 0, 0);
         if (G.surface) eglDestroySurface(G.display, G.surface);
         if (G.pbuffer) eglDestroySurface(G.display, G.pbuffer);
         if (G.context) eglDestroyContext(G.display, G.context);
     }
+#endif
     free(G.hud_old);
     memset(&G, 0, sizeof G);
 }
