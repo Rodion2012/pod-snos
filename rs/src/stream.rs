@@ -114,9 +114,9 @@ unsafe fn evict_voxels(w: &World, c: &mut Chunk, bx: i32, bz: i32) {
     }
     for y in 0..top {
         for z in 0..CH {
-            let a = idx(bx, y, bz + z);
+            let row = w.v.as_ptr().add(idx(bx, y, bz + z));
             for x in 0..CHU {
-                let m = w.v[a + x] as i32;
+                let m = *row.add(x) as i32;
                 if m == cur && run < 65535 {
                     run += 1;
                     continue;
