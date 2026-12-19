@@ -146,6 +146,7 @@ static void build(World *w, int level) {
     }
 }
 
+static void fog_snap(World *w);
 void game_load(Game *g, int level) {
     const int grenades[LEVELS] = {99, 4, 6, 8};
     const int rockets[LEVELS] = {99, 3, 4, 5};
@@ -167,6 +168,7 @@ void game_load(Game *g, int level) {
     g->step_walk = g->win_time = g->hit_mark = g->time_in = g->percent_wait = 0;
     g->percent = 0;
     g->destroyed = 0;
+    fog_snap(&g->world);
     g->rebase = true;
     g->on_ground = true;
     g->won = g->slow = false;
@@ -1176,10 +1178,40 @@ static void game_shift(Game *g, int dx, int dz) {
     move3(g->salvo_from, (float)dx, (float)dz);
     move3(g->sight, (float)dx, (float)dz);
     for (int i = 0; i < RINGS; i++) move3(g->ring[i], (float)dx, (float)dz);
+    g->world.fog[0] -= (float)dx; g->world.fog[2] -= (float)dx;
+    g->world.fog[1] -= (float)dz; g->world.fog[3] -= (float)dz;
     g->rebase = true;
 }
 /* окно подгружаемого города движется за игроком: у края сдвигаем на один кусок */
-#define MARGIN 88
+#define MARGIN_X 176 /* от края окна до игрока: дальше сдвигаем; чем больше, тем дальше от глаз край города */
+#define MARGIN_Z 120
+#define FOG_FAR 1000.0f
+#define FOG_SPEED 70.0f
+/* куда должна отойти дымка: к краю окна, а у края всего мира её нет (там стена) */
+static void fog_target(const World *w, float t[4]) {
+    int cx = w->ox / CH, cz = w->oz / CH;
+    t[0] = cx <= CHUNK_X0 ? -FOG_FAR : 0.0f;
+    t[1] = cz <= CHUNK_Z0 ? -FOG_FAR : 0.0f;
+    t[2] = cx + SX / CH >= CHUNK_X1 ? SX + FOG_FAR : (float)SX;
+    t[3] = cz + SZ / CH >= CHUNK_Z1 ? SZ + FOG_FAR : (float)SZ;
+}
+static void fog_snap(World *w) {
+    w->fog_on = w->stream;
+    if (w->stream) fog_target(w, w->fog);
+}
+/* после сдвига дымка стоит на старом краю и медленно отходит к новому: новые кварталы проступают, а не выскакивают */
+static void fog_update(World *w, float dt) {
+    w->fog_on = w->stream;
+    if (!w->stream) return;
+    float t[4];
+    fog_target(w, t);
+    for (int i = 0; i < 4; i++) {
+        float d = t[i] - w->fog[i], step = FOG_SPEED * dt;
+        if (d > step) w->fog[i] += step;
+        else if (d < -step) w->fog[i] -= step;
+        else w->fog[i] = t[i];
+    }
+}
 #ifdef HOST_TEST
 static bool fixed_world = true; /* большинство проверок идут в неподвижном окне; подгрузку проверяет stream_tests */
 #else
@@ -1189,7 +1221,7 @@ static void stream_follow(Game *g) {
     World *w = &g->world;
     if (!w->stream || fixed_world) return;
     float x = g->cam.pos[0], z = g->cam.pos[2];
-    int dcx = x < MARGIN ? -1 : x > SX - MARGIN ? 1 : 0, dcz = z < MARGIN ? -1 : z > SZ - MARGIN ? 1 : 0;
+    int dcx = x < MARGIN_X ? -1 : x > SX - MARGIN_X ? 1 : 0, dcz = z < MARGIN_Z ? -1 : z > SZ - MARGIN_Z ? 1 : 0;
     int cx = w->ox / CH, cz = w->oz / CH;
     if (cx + dcx < CHUNK_X0 || cx + dcx > CHUNK_X1 - SX / CH) dcx = 0;
     if (cz + dcz < CHUNK_Z0 || cz + dcz > CHUNK_Z1 - SZ / CH) dcz = 0;
@@ -1269,6 +1301,7 @@ void game_update(Game *g, float dt) {
         }
     }
     stream_follow(g);
+    fog_update(&g->world, dt);
     if (g->driving) chase(g, dt);
     drone_watch(g, dt);
     g->near_car = g->driving ? 0 : find_car(g);

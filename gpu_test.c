@@ -302,6 +302,24 @@ static int city(void) {
     }
     return 0;
 }
+/* край окна: дымка на границе города, четыре стороны света из центра окна */
+static int fogview(void) {
+    Game *g = game_new(0);
+    int W = 1200, H = 520;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    advance(g, 4.0f);
+    printf("окно (%d,%d) туман %.0f %.0f %.0f %.0f\n", g->world.ox, g->world.oz, g->world.fog[0], g->world.fog[1], g->world.fog[2], g->world.fog[3]);
+    for (int k = 0; k < 4; k++) {
+        g->cam = (Camera){{200, 62, 192}, k * 1.5708f, -0.10f};
+        char name[16];
+        snprintf(name, sizeof name, "s_f_%d", k);
+        snap(g, name, W, H);
+    }
+    return 0;
+}
 static int drive(void) {
     Game *g = game_new(0);
     int W = 1560, H = 720;
@@ -363,6 +381,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !__builtin_strcmp(argv[1], "gun")) return gun();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drive")) return drive();
     if (argc > 1 && !__builtin_strcmp(argv[1], "city")) return city();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "fog")) return fogview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drone")) return drone();
     if (argc > 1 && !__builtin_strcmp(argv[1], "thumbs")) return thumbs();
     World *w = calloc(1, sizeof *w);

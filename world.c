@@ -29,6 +29,7 @@ void world_reset(World *w) {
     w->initial_high = 0; w->dirty = false;
     w->nregions = w->nlamps = 0; w->ground = EARTH;
     w->stream = false; w->ox = w->oz = 0;
+    w->fog_on = false;
     w->sun[0] = -0.80f; w->sun[1] = 0.50f; w->sun[2] = -0.33f;
 }
 void set_voxel(World *w, int x, int y, int z, uint8_t m) {

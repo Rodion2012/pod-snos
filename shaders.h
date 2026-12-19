@@ -789,6 +789,8 @@ static const char compose_fs[] =
 "out vec4 oColor;\n"
 "uniform sampler2D uLight, uAlbedo, uExtra;\n"
 "uniform vec3 uSun;\n"
+"uniform vec4 uFog; /* x0, z0, x1, z1:   ,       */\n"
+"const float FOG_W = 56.0;\n"
 "void main() {\n"
 "    ivec2 c = ivec2(gl_FragCoord.xy);\n"
 "    vec4 light = texelFetch(uLight, c, 0), alb = texelFetch(uAlbedo, c, 0);\n"
@@ -798,6 +800,9 @@ static const char compose_fs[] =
 "        float fog = 1.0 - exp(-max(light.a - 60.0, 0.0) / 800.0);\n"
 "        vec3 haze = mix(vec3(0.36, 0.50, 0.66), vec3(0.95, 0.72, 0.48), pow(max(dot(rd, uSun), 0.0), 6.0));\n"
 "        color = mix(color, haze, min(fog, 0.75));\n"
+"        vec3 p = uCam + rd * light.a;\n"
+"        float e = min(min(p.x - uFog.x, uFog.z - p.x), min(p.z - uFog.y, uFog.w - p.z));\n"
+"        color = mix(color, haze, 1.0 - smoothstep(0.0, FOG_W, e));\n"
 "    }\n"
 "    oColor = vec4(color, light.a);\n"
 "}\n";

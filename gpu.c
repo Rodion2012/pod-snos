@@ -651,6 +651,11 @@ static void render_view(const View *v, int sw, int sh, GLuint output, float dt) 
     bind(P_COMPOSE, "uExtra", 2, 0x0DE1, G.extra_tex);
     camera_uniforms(P_COMPOSE, v, f, rk, uk, jitter);
     set3(P_COMPOSE, "uSun", sun);
+    {
+        float fg[4] = {-1e5f, -1e5f, 1e5f, 1e5f};
+        if (w->fog_on) memcpy(fg, w->fog, sizeof fg);
+        glUniform4fv(at(P_COMPOSE, "uFog"), 1, fg);
+    }
     full_screen();
 
     draw_to(G.taa[now].fbo, G.rw, G.rh);

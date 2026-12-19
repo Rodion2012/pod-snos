@@ -5,7 +5,7 @@
 #include "thumbs.h"
 #include "gun.h"
 
-#define VERSION "0.13"
+#define VERSION "0.14"
 #define ACCENT 0xFFB22E
 #define ACCENT2 0xFF7A1A
 #define INK 0x0E1116
