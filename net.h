@@ -6,7 +6,7 @@
 bool net_get(const char *url, char *out, int cap); /* тело ответа в out; true, только если пришёл код 200 */
 void net_open(const char *url);                    /* открыть страницу в браузере */
 
-#define GAME_VERSION "0.20"
+#define GAME_VERSION "0.21"
 
 /* проверка версии */
 enum { UPD_IDLE, UPD_BUSY, UPD_NEW, UPD_CURRENT, UPD_FAIL };

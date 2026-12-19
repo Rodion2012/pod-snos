@@ -1,5 +1,6 @@
 //! Воксельный мир: постройки, взрывы, опора, обрушение, огонь, обломки (бывший world.c).
 use crate::ffi::*;
+use crate::phys::{emit, phys_blast, phys_reset, phys_step, phys_wake, settle_loose};
 use crate::types::*;
 
 #[no_mangle]
@@ -161,8 +162,8 @@ pub unsafe extern "C" fn seal(w: *mut World) {
     }
 }
 
-static mut SEEN: [u8; VOL] = [0; VOL];
-static mut STACK: [i32; VOL] = [0; VOL];
+pub(crate) static mut SEEN: [u8; VOL] = [0; VOL];
+pub(crate) static mut STACK: [i32; VOL] = [0; VOL];
 
 /// Убирает всё, что ни на что не опирается; возвращает число убранных (кроме листвы).
 #[no_mangle]

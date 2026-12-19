@@ -12,15 +12,13 @@ extern "C" {
     pub fn floorf(x: f32) -> f32;
     pub fn ceilf(x: f32) -> f32;
 
-    // physics (phys.c)
-    pub fn emit(w: *mut World, kind: i32, pos: *const f32, power: f32, mat: u8);
-    pub fn settle_loose(w: *mut World);
-    pub fn phys_reset(w: *mut World);
-    pub fn phys_step(w: *mut World, dt: f32) -> f32;
-    pub fn phys_blast(w: *mut World, c: *const f32, r: f32);
-    pub fn phys_wake(w: *mut World, c: *const f32, r: f32);
-    pub fn body_free(w: *mut World, body: i32);
     // машины, дроны, солдаты
+    pub fn car_forces(w: *mut World, dt: f32);
+    pub fn car_hit(w: *mut World, car: i32, at: *const f32, speed: f32);
+    pub fn car_carve(w: *mut World, body: i32, at: *const f32, r: f32, push: *const f32);
+    pub fn car_supported(w: *const World, b: *const crate::types::Body) -> bool;
+    pub fn drone_forces(w: *mut World, dt: f32);
+    pub fn drone_hit(w: *mut World, at: *const f32, speed: f32);
     pub fn car_blast(w: *mut World, c: *const f32, r: f32);
     pub fn car_update(w: *mut World, dt: f32);
     pub fn car_register_type(w: *mut World, x: i32, z: i32, paint: u8, heading: i32, kind: i32) -> i32;

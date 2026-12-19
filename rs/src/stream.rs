@@ -3,6 +3,7 @@
 //! с постройками (области, лампы, гидранты, припаркованные машины, солдаты); кусок, в который окно входит,
 //! берётся оттуда или строится заново.
 use crate::ffi::*;
+use crate::phys::body_free;
 use crate::types::*;
 use core::ptr::{null_mut, copy, write_bytes};
 

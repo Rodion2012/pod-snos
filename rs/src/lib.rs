@@ -6,6 +6,7 @@
 #![allow(static_mut_refs)]
 
 mod ffi;
+mod phys;
 mod stream;
 mod types;
 mod water;
