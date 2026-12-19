@@ -17,6 +17,7 @@ typedef long pthread_t;
 typedef struct { int32_t p[10]; } pthread_mutex_t;
 int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
 int pthread_join(pthread_t, void **);
+int pthread_detach(pthread_t);
 int pthread_mutex_lock(pthread_mutex_t *), pthread_mutex_unlock(pthread_mutex_t *);
 struct timespec { long tv_sec, tv_nsec; };
 int clock_gettime(int, struct timespec *);

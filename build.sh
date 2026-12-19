@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 T=--target=aarch64-linux-android24
 rm -rf out && mkdir -p out/obj out/stubs
 python3 embed.py
-for f in world stream phys town water car drone render font game screens ui audio gpu android; do
+for f in world stream phys town water car drone render font game screens ui audio gpu update net_android android; do
   clang $T -O3 -fno-math-errno -fPIC -fvisibility=hidden -nostdlibinc -mno-outline-atomics -fno-stack-protector \
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -c $f.c -o out/obj/$f.o
 done

@@ -2,6 +2,7 @@
 #include "core.h"
 #include "gpu.h"
 #include "audio.h"
+#include "net.h"
 
 typedef struct ANativeActivity ANativeActivity;
 typedef struct {
@@ -43,6 +44,8 @@ size_t AMotionEvent_getPointerCount(const void *);
 int32_t AMotionEvent_getPointerId(const void *, size_t);
 float AMotionEvent_getX(const void *, size_t), AMotionEvent_getY(const void *, size_t);
 int32_t AKeyEvent_getKeyCode(const void *), AKeyEvent_getAction(const void *);
+int32_t AInputEvent_getSource(const void *);
+float AMotionEvent_getAxisValue(const void *, int32_t axis, size_t pointer);
 
 #define QUEUE 512
 static pthread_mutex_t window_lock, touch_lock;
@@ -59,6 +62,67 @@ static int window_generation; /* растёт с каждым новым окн�
 static int ui_waiting;        /* системе нужен замок окна: уступаем */
 static int takes_back, back_presses, suspended;
 static char data_path[240];
+
+/* геймпад: состояние собирает поток ввода, игровой поток раз в кадр забирает его целиком */
+static Pad pad_state;
+static uint32_t pad_keys, pad_hat;
+static float pad_key_lt, pad_key_rt;
+static bool pad_seen;
+static int pad_button_bit(int key) {
+    switch (key) {
+    case 96: return PAD_A;      /* A, на DualSense — крест */
+    case 97: return PAD_B;      /* B, круг */
+    case 99: return PAD_X;      /* X, квадрат */
+    case 100: return PAD_Y;     /* Y, треугольник */
+    case 102: return PAD_LB;
+    case 103: return PAD_RB;
+    case 106: return PAD_LS;
+    case 107: return PAD_RS;
+    case 108: return PAD_START; /* Options */
+    case 109: return PAD_BACK;  /* Create/Share */
+    case 19: return PAD_UP;
+    case 20: return PAD_DOWN;
+    case 21: return PAD_LEFT;
+    case 22: return PAD_RIGHT;
+    }
+    return 0;
+}
+static float pad_axis(const void *ev, int a) { return AMotionEvent_getAxisValue(ev, a, 0); }
+static float pad_big(float a, float b) { return __builtin_fabsf(a) >= __builtin_fabsf(b) ? a : b; }
+static float pad_pos(float a, float b) { return a > b ? a : b; }
+static void pad_motion(const void *ev) {
+    pthread_mutex_lock(&touch_lock);
+    pad_seen = true;
+    pad_state.lx = pad_axis(ev, 0);
+    pad_state.ly = pad_axis(ev, 1);
+    pad_state.rx = pad_big(pad_axis(ev, 11), pad_axis(ev, 12));
+    pad_state.ry = pad_big(pad_axis(ev, 14), pad_axis(ev, 13));
+    pad_state.lt = pad_pos(pad_axis(ev, 17), pad_axis(ev, 23));
+    pad_state.rt = pad_pos(pad_axis(ev, 18), pad_axis(ev, 22));
+    float hx = pad_axis(ev, 15), hy = pad_axis(ev, 16);
+    pad_hat = (hx < -0.5f ? PAD_LEFT : 0) | (hx > 0.5f ? PAD_RIGHT : 0) | (hy < -0.5f ? PAD_UP : 0) | (hy > 0.5f ? PAD_DOWN : 0);
+    pthread_mutex_unlock(&touch_lock);
+}
+static void pad_key(int key, int action) {
+    bool down = action == 0;
+    pthread_mutex_lock(&touch_lock);
+    pad_seen = true;
+    if (key == 104) pad_key_lt = down ? 1.0f : 0.0f;
+    else if (key == 105) pad_key_rt = down ? 1.0f : 0.0f;
+    else {
+        int bit = pad_button_bit(key);
+        if (down) pad_keys |= (uint32_t)bit; else pad_keys &= ~(uint32_t)bit;
+    }
+    pthread_mutex_unlock(&touch_lock);
+}
+static void pad_clear(void) {
+    pthread_mutex_lock(&touch_lock);
+    pad_keys = pad_hat = 0;
+    pad_key_lt = pad_key_rt = 0;
+    pad_state = (Pad){0};
+    pthread_mutex_unlock(&touch_lock);
+}
+static bool is_pad_key(int key) { return key == 104 || key == 105 || pad_button_bit(key) != 0; }
 
 static double seconds(void) {
     struct timespec t;
@@ -80,6 +144,19 @@ static void take_touches(int width, int height) {
         t.y *= (float)height;
         game_touch(game, t);
     }
+    static double pad_last;
+    double now = seconds();
+    float pad_dt = pad_last > 0 ? (float)(now - pad_last) : 0.016f;
+    pad_last = now;
+    if (pad_dt > 0.1f) pad_dt = 0.1f;
+    pthread_mutex_lock(&touch_lock);
+    Pad p = pad_state;
+    p.connected = pad_seen;
+    p.buttons = pad_keys | pad_hat;
+    if (pad_key_lt > p.lt) p.lt = pad_key_lt;
+    if (pad_key_rt > p.rt) p.rt = pad_key_rt;
+    pthread_mutex_unlock(&touch_lock);
+    game_pad(game, &p, pad_dt);
     for (int back = __atomic_exchange_n(&back_presses, 0, __ATOMIC_SEQ_CST); back > 0; back--) game_back(game);
     __atomic_store_n(&takes_back, game_takes_back(game), __ATOMIC_SEQ_CST);
 }
@@ -241,6 +318,17 @@ static int on_input(int fd, int events, void *queue) {
     while (AInputQueue_getEvent(queue, &ev) >= 0) {
         if (AInputQueue_preDispatchEvent(queue, ev)) continue;
         int handled = 0;
+        int32_t source = AInputEvent_getSource(ev);
+        if (AInputEvent_getType(ev) == 1 && (source & 0x401) && is_pad_key(AKeyEvent_getKeyCode(ev))) {
+            pad_key(AKeyEvent_getKeyCode(ev), AKeyEvent_getAction(ev));
+            AInputQueue_finishEvent(queue, ev, 1);
+            continue;
+        }
+        if (AInputEvent_getType(ev) == 2 && (source & 0x10)) { /* стики и триггеры */
+            if (AMotionEvent_getAction(ev) == 2) pad_motion(ev);
+            AInputQueue_finishEvent(queue, ev, 1);
+            continue;
+        }
         if (AInputEvent_getType(ev) == 1 && AKeyEvent_getKeyCode(ev) == 4 /* назад */) {
             handled = __atomic_load_n(&takes_back, __ATOMIC_SEQ_CST);
             if (handled && AKeyEvent_getAction(ev) == 1) __atomic_add_fetch(&back_presses, 1, __ATOMIC_SEQ_CST);
@@ -278,6 +366,7 @@ static void on_pause(ANativeActivity *a) {
     pthread_mutex_lock(&touch_lock);
     for (int id = 0; id < 10; id++) push_touch(id, PHASE_UP, 0, 0);
     pthread_mutex_unlock(&touch_lock);
+    pad_clear();
 }
 static void lock_window(void) {
     __atomic_add_fetch(&ui_waiting, 1, __ATOMIC_SEQ_CST);
@@ -326,6 +415,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     c->onNativeWindowDestroyed = on_window_destroyed;
     c->onInputQueueCreated = on_input_created;
     c->onInputQueueDestroyed = on_input_destroyed;
+    net_set_activity(a->vm, a->clazz);
     if (a->internalDataPath) snprintf(data_path, sizeof data_path, "%s", a->internalDataPath);
     ANativeActivity_setWindowFlags(a, 0x400 | 0x80, 0); /* полный экран, не гаснет */
     __atomic_store_n(&quit_flag, 0, __ATOMIC_SEQ_CST);

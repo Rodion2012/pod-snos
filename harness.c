@@ -26,7 +26,7 @@ static int (*input_callback)(int, int, void *);
 static void *input_queue;
 void AInputQueue_attachLooper(void *q, void *l, int id, int (*cb)(int, int, void *), void *data) { input_callback = cb; input_queue = data; }
 void AInputQueue_detachLooper(void *q) {}
-typedef struct { int action; float x, y; int type, key; } Input;
+typedef struct { int action; float x, y; int type, key; int source; float axis[24]; } Input;
 static Input pending;
 static int has_event;
 int32_t AInputQueue_getEvent(void *q, void **ev) { if (!has_event) return -1; has_event = 0; *ev = &pending; return 0; }
@@ -41,6 +41,8 @@ size_t AMotionEvent_getPointerCount(const void *e) { return 1; }
 int32_t AMotionEvent_getPointerId(const void *e, size_t i) { return 0; }
 float AMotionEvent_getX(const void *e, size_t i) { return ((const Input *)e)->x; }
 float AMotionEvent_getY(const void *e, size_t i) { return ((const Input *)e)->y; }
+int32_t AInputEvent_getSource(const void *e) { return ((const Input *)e)->source; }
+float AMotionEvent_getAxisValue(const void *e, int32_t axis, size_t i) { return ((const Input *)e)->axis[axis]; }
 
 typedef struct { void (*f[16])(void); } Callbacks;
 typedef struct { Callbacks *callbacks; void *vm, *env, *clazz; const char *internalDataPath; } Activity;
@@ -64,6 +66,18 @@ static void back(void) {
         usleep(200000);
     }
     usleep(900000);
+}
+/* геймпад: кнопки и стики идут мимо касаний и не роняют игру */
+static void pad_key(int key, int action) {
+    pending = (Input){action, 0, 0, 1, key, 0x401};
+    has_event = 1;
+    input_callback(0, 0, input_queue);
+}
+static void pad_sticks(float lx, float ly, float rx, float rt) {
+    pending = (Input){2, 0, 0, 2, 0, 0x01000010};
+    pending.axis[0] = lx; pending.axis[1] = ly; pending.axis[11] = rx; pending.axis[18] = rt;
+    has_event = 1;
+    input_callback(0, 0, input_queue);
 }
 static void shot(const char *name, bool cpu) {
     char path[128];
@@ -107,6 +121,11 @@ int main(int argc, char **argv) {
     tap(40 * u, 53.7f * u); /* ИГРАТЬ */
     sleep(4);
     shot("play", cpu);
+    pad_sticks(0, -1, 0.7f, 0); usleep(900000);
+    shot("pad_walk", cpu);
+    pad_key(96, 0); usleep(100000); pad_key(96, 1); /* A — прыжок */
+    pad_key(105, 0); usleep(300000); pad_key(105, 1); /* R2 — действие */
+    pad_sticks(0, 0, 0, 0); usleep(300000);
     back(); /* «назад» открывает паузу */
     sleep(2);
     shot("pause", cpu);

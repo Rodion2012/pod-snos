@@ -1328,6 +1328,58 @@ static void gen_road(World *w, int bx, int bz, bool vert, int a0, int a1, int p)
     }
 }
 
+
+/* ---------- скоростная трасса: две проезжей части по три полосы, барьер, фонари, указатели, съезды ---------- */
+static void hwy_gap_rail(World *w, int bx, int bz, int zl, int gap0, int gap1) {
+    for (int x = 0; x < CH; x++) {
+        if (x >= gap0 && x <= gap1) continue;
+        F(bx + x, G, bz + zl, bx + x, G + 1, bz + zl, x % 6 == 0 ? BLACK : METAL);
+    }
+}
+static void highway(World *w, int bx, int bz, int gcx, uint32_t h) {
+    pcl(w, bx, bz, 0, 35, CH - 1, 86, ASPHALT);
+    const int solid[4] = {38, 56, 65, 83}, dashed[4] = {44, 50, 71, 77};
+    for (int i = 0; i < 4; i++) pcl(w, bx, bz, 0, solid[i], CH - 1, solid[i], MARK);
+    for (int i = 0; i < 4; i++)
+        for (int x = 0; x < CH; x++)
+            if ((bx + x) % 14 < 7) pcl(w, bx, bz, x, dashed[i], x, dashed[i], MARK);
+    pcl(w, bx, bz, 0, 59, CH - 1, 62, CONCRETE); /* бетонный барьер между направлениями */
+    F(bx, G, bz + 59, bx + CH - 1, G + 2, bz + 62, CONCRETE);
+    F(bx, G + 3, bz + 59, bx + CH - 1, G + 3, bz + 59, METAL);
+    /* съезд с городской улицы: в ограждении проём, поперёк обочины асфальт */
+    pcl(w, bx, bz, 56, 16, 67, 36, ASPHALT);
+    pcl(w, bx, bz, 61, 16, 61, 34, MARK);
+    pcl(w, bx, bz, 56, 85, 67, 86, ASPHALT);
+    hwy_gap_rail(w, bx, bz, 34, 56, 67);
+    hwy_gap_rail(w, bx, bz, 87, 56, 67);
+    /* фонари на барьере, двойные */
+    for (int x = 14; x < CH; x += 28) {
+        F(bx + x, G + 4, bz + 60, bx + x, G + 13, bz + 60, BLACK);
+        F(bx + x, G + 13, bz + 55, bx + x, G + 13, bz + 65, BLACK);
+        S(bx + x, G + 12, bz + 55, LAMPGLASS);
+        S(bx + x, G + 12, bz + 65, LAMPGLASS);
+        lamp(w, bx + x, G + 12, bz + 56);
+        lamp(w, bx + x, G + 12, bz + 64);
+    }
+    /* портал с указателями над обеими сторонами каждые три куска */
+    if ((gcx + 40) % 3 == 0) {
+        int x = bx + 70;
+        F(x, G, bz + 33, x, G + 13, bz + 33, METAL);
+        F(x, G, bz + 88, x, G + 13, bz + 88, METAL);
+        F(x, G + 13, bz + 33, x, G + 13, bz + 88, METAL);
+        F(x + 1, G + 9, bz + 40, x + 1, G + 12, bz + 54, BLUE);   /* на восток */
+        F(x + 3, G + 9, bz + 67, x + 3, G + 12, bz + 81, BLUE);   /* на запад */
+        sign(w, "ТРАССА", x + 1, G + 8, bz + 53, 0, -1, WHITE);
+        sign(w, "ГОРОД", x + 3, G + 8, bz + 68, 0, 1, WHITE);
+    }
+    /* лесополоса по обе стороны */
+    for (int i = 0; i < 5; i++) {
+        uint32_t q = hsh(h, (uint32_t)(i + 50));
+        tree(w, bx + 8 + (int)(q % 110), bz + 24 + (int)(q >> 9) % 7, 6 + (int)(q >> 14) % 4, 4);
+        tree(w, bx + 8 + (int)((q >> 3) % 110), bz + 94 + (int)(q >> 11) % 26, 6 + (int)(q >> 16) % 4, 4);
+    }
+}
+
 void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     gen_mode = true;
     int reg0 = w->nregions;
@@ -1336,7 +1388,8 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     paint(w, bx, bz, bx + CH - 1, bz + CH - 1, GRASS);
     /* улицы по краю куска: вдоль x у северной стороны, вдоль z у западной */
     gen_road(w, bx, bz, false, 0, CH - 1, 0);
-    gen_road(w, bx, bz, true, 20, CH - 1, 0);
+    const bool hwy = gcz == HWY_CZ;
+    if (!hwy) gen_road(w, bx, bz, true, 20, CH - 1, 0);
     pcl(w, bx, bz, 0, 0, 19, 19, SIDEWALK);
     pcl(w, bx, bz, 4, 0, 15, 19, ASPHALT);
     pcl(w, bx, bz, 0, 4, 19, 15, ASPHALT);
@@ -1356,7 +1409,8 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     /* кварталы */
     int kind = (int)(h >> 8) % 7;
     if (gcx == 0 && gcz == -1) kind = 0;
-    switch (kind) {
+    if (hwy) highway(w, bx, bz, gcx, h);
+    else switch (kind) {
     case 0:
     case 1:
         gen_cottages(w, bx, bz, 30, 4, h, lot_ok);
@@ -1407,6 +1461,7 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     }
     /* мелочи на улицах */
     const uint8_t col[5] = {RED, BLUE, GREEN, WHITE, YELLOW};
+    if (!hwy) {
     if (h & 3) car(w, bx + 5, bz + 36 + (int)(h >> 4) % 70, col[h >> 20 & 3], false);
     if (h & 5) car(w, bx + 40 + (int)(h >> 9) % 70, bz + 5, col[h >> 24 & 3], true);
     hydrant(w, bx + 18, bz + 24 + (int)(h >> 14) % 90);
@@ -1414,6 +1469,7 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     if (h >> 17 & 1) {
         const int spot[1][2] = {{bx + 50 + (int)(h >> 5) % 60, bz + 17}};
         bots_spawn(w, spot, 1);
+    }
     }
     /* край мира: высокая земляная стена */
     if (gcx == CHUNK_X0) F(bx, G, bz, bx + 5, G + 14, bz + CH - 1, EARTH);

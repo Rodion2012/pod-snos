@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <OpenGLES/EAGL.h>
 #import <OpenGLES/ES3/gl.h>
+#import <GameController/GameController.h>
 #include "game.h"
 #include "gpu.h"
 #include "audio.h"
@@ -60,6 +61,39 @@ static int hud_capacity;
 static bool need_attach = true, attached, dead;
 static int gpu_code;
 static UITouch *slots[10];
+
+/* геймпад: DualSense, GameSir и любой «расширенный» контроллер из системы GameController */
+static Pad read_pad(void) {
+    Pad p = {0};
+    for (GCController *c in [GCController controllers]) {
+        GCExtendedGamepad *g = c.extendedGamepad;
+        if (!g) continue;
+        p.connected = true;
+        p.lx = g.leftThumbstick.xAxis.value;  p.ly = -g.leftThumbstick.yAxis.value;
+        p.rx = g.rightThumbstick.xAxis.value; p.ry = -g.rightThumbstick.yAxis.value;
+        p.lt = g.leftTrigger.value;           p.rt = g.rightTrigger.value;
+        uint32_t b = 0;
+        if (g.buttonA.pressed) b |= PAD_A;
+        if (g.buttonB.pressed) b |= PAD_B;
+        if (g.buttonX.pressed) b |= PAD_X;
+        if (g.buttonY.pressed) b |= PAD_Y;
+        if (g.leftShoulder.pressed) b |= PAD_LB;
+        if (g.rightShoulder.pressed) b |= PAD_RB;
+        if (g.buttonMenu.pressed) b |= PAD_START;
+        if (@available(iOS 13.0, *)) { if (g.buttonOptions && g.buttonOptions.pressed) b |= PAD_BACK; }
+        if (@available(iOS 12.1, *)) {
+            if (g.leftThumbstickButton.pressed) b |= PAD_LS;
+            if (g.rightThumbstickButton.pressed) b |= PAD_RS;
+        }
+        if (g.dpad.up.pressed) b |= PAD_UP;
+        if (g.dpad.down.pressed) b |= PAD_DOWN;
+        if (g.dpad.left.pressed) b |= PAD_LEFT;
+        if (g.dpad.right.pressed) b |= PAD_RIGHT;
+        p.buttons = b;
+        break;
+    }
+    return p;
+}
 
 static void send_touch(UITouch *t, UIView *view, int phase) {
     int id = -1;
@@ -192,6 +226,7 @@ static void release_touches(UIView *view) {
     hud_h = sh < 720 ? sh : 720;
     hud_w = hud_h * sw / sh / 2 * 2;
     audio_check();
+    { Pad pad = read_pad(); game_pad(game, &pad, dt); }
     game_update(game, dt);
     if (hud_w * hud_h > hud_capacity) {
         hud_capacity = hud_w * hud_h;

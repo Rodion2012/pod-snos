@@ -9,9 +9,9 @@ rm -rf build
 mkdir -p "$APP"
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
   -O3 -fno-math-errno -fobjc-arc -DGLES_SILENCE_DEPRECATION -Wno-everything -I. \
-  world.c stream.c phys.c town.c water.c car.c drone.c render.c font.c game.c screens.c ui.c audio.c gpu.c \
-  ios/audio_ios.c ios/main.m \
-  -framework UIKit -framework Foundation -framework OpenGLES -framework QuartzCore -framework AudioToolbox -framework CoreGraphics \
+  world.c stream.c phys.c town.c water.c car.c drone.c render.c font.c game.c screens.c ui.c audio.c gpu.c update.c \
+  ios/audio_ios.c ios/net_ios.m ios/main.m \
+  -framework UIKit -framework Foundation -framework OpenGLES -framework QuartzCore -framework AudioToolbox -framework CoreGraphics -framework GameController \
   -lm -o "$APP/PodSnos"
 cp ios/Info.plist "$APP/Info.plist"
 cp ios/Icon-60@2x.png ios/Icon-60@3x.png "$APP/"

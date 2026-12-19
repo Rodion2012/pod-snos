@@ -343,6 +343,59 @@ static int tpsview(void) {
     }
     return 0;
 }
+/* все виды машин в ряд и сами солдаты в разных позах */
+static int vehview(void) {
+    Game *g = game_new(0);
+    int W = 1400, H = 560;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    World *w = &g->world;
+    bots_clear(w);
+    for (int z = 4; z < 44; z++)
+        for (int x = 8; x < 220; x++) {
+            for (int y = GROUND; y < GROUND + 24; y++) w->v[IDX(x, y, z)] = AIR;
+            w->v[IDX(x, GROUND - 1, z)] = ASPHALT;
+        }
+    for (int t = 0; t < VT_COUNT; t++) {
+        int i = car_register_type(w, 14 + t * 18, 12, VTYPES[t].paint, 1, t);
+        if (i >= 0) car_place(w, i);
+    }
+    w->dirty = true;
+    g->time_in = 10;
+    for (int k = 0; k < 2; k++) {
+        g->cam = (Camera){{14 + (k ? 8.5f : 3.0f) * 18 - 4, GROUND + 15, 50}, 3.1416f, -0.28f};
+        advance(g, 0.4f);
+        char name[16];
+        snprintf(name, sizeof name, "s_v_%d", k);
+        snap(g, name, W, H);
+    }
+    /* солдаты: ряд из поз перед камерой */
+    return 0;
+}
+/* скоростная трасса: вид с обочины и сверху, машины в потоке */
+static int hwyview(void) {
+    Game *g = game_new(0);
+    int W = 1200, H = 560;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    advance(g, 0.5f);
+    game_travel(g);
+    advance(g, 4.0f);
+    for (int k = 0; k < 3; k++) {
+        g->cam.yaw = k == 0 ? 1.5708f : k == 1 ? 1.5708f + 0.9f : 0.0f;
+        g->cam.pitch = k == 2 ? -0.25f : -0.08f;
+        if (k == 2) { g->cam.pos[1] = GROUND + 70; g->cam.pitch = -1.45f; g->cam.pos[2] += 38; g->cam.yaw = 1.5708f; }
+        advance(g, 0.6f);
+        char name[16];
+        snprintf(name, sizeof name, "s_h_%d", k);
+        snap(g, name, W, H);
+    }
+    printf("машин %d, окно (%d,%d), поз %.1f %.1f %.1f\n", traffic_count(&g->world), g->world.ox, g->world.oz, g->cam.pos[0], g->cam.pos[1], g->cam.pos[2]);
+    return 0;
+}
 /* сколько стоит сдвиг окна: кадры на маленьком разрешении, чтобы видеть только загрузку мира */
 #include <time.h>
 static double ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; }
@@ -482,6 +535,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !__builtin_strcmp(argv[1], "city")) return city();
     if (argc > 1 && !__builtin_strcmp(argv[1], "fog")) return fogview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "tps")) return tpsview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "veh")) return vehview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "hwy")) return hwyview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "wrapcheck")) return wrapcheck();
     if (argc > 1 && !__builtin_strcmp(argv[1], "shifttime")) return shifttime();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drone")) return drone();

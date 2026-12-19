@@ -14,9 +14,23 @@ jobs:
         with:
           name: PodSnos-ipa
           path: build/PodSnos.ipa
-      - name: Выложить IPA в релиз
+      - name: Выложить IPA и APK в релиз
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" ios/Info.plist)
+          TAG="v$VER"
+          cp build/PodSnos.ipa "build/pod-snos-$VER.ipa"
+          FILES=("build/pod-snos-$VER.ipa")
+          if [ -f release/pod-snos.apk ]; then
+            cp release/pod-snos.apk "build/pod-snos-$VER.apk"
+            FILES+=("build/pod-snos-$VER.apk")
+          fi
+          NOTES="Android: pod-snos-$VER.apk. iPhone: pod-snos-$VER.ipa (ставится через ESign, Sideloadly или AltStore, IPA без подписи)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "Под снос $VER" --notes "$NOTES" --latest
+          fi
+          # старый скользящий релиз мешал бы проверке обновлений: «последним» должен быть номерной
           gh release delete ipa-latest --yes --cleanup-tag || true
-          gh release create ipa-latest build/PodSnos.ipa --title "Под снос (iPhone)" --notes "Неподписанный IPA: ставится через Sideloadly или AltStore."

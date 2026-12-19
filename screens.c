@@ -1,11 +1,12 @@
 /* Меню, выбор карты, настройки, пауза, победа и кнопки во время игры. */
 #include "game_internal.h"
 #include "audio.h"
+#include "net.h"
 #include "ui.h"
 #include "thumbs.h"
 #include "gun.h"
 
-#define VERSION "0.15"
+#define VERSION GAME_VERSION
 #define ACCENT 0xFFB22E
 #define ACCENT2 0xFF7A1A
 #define INK 0x0E1116
@@ -16,8 +17,8 @@
 enum {
     B_NONE, B_USE /* = 1, на это опирается game_update */, B_JUMP, B_SLOW, B_PAUSE, B_DETONATE, B_HAMMER, B_GRENADE, B_DYNAMITE, B_LAUNCHER, B_SALVO, B_SHAHED, B_UAVCAM, B_CAR,
     B_DRONE, B_DMODE, B_DROP, B_RTH, B_GIMBAL, B_RATES, B_RACE, B_FLIP, B_VIEW,
-    B_PLAY, B_MAPS, B_SETTINGS, B_RESUME, B_RESTART, B_TO_MENU, B_NEXT, B_BACK,
-    B_CARD = 40, B_SET = 64 /* + строка * 8 + вариант */
+    B_PLAY, B_MAPS, B_SETTINGS, B_RESUME, B_RESTART, B_TO_MENU, B_NEXT, B_BACK, B_SPAWN, B_VCLOSE, B_HWY, B_UPD_CHECK, B_UPD_OPEN,
+    B_CARD = 40, B_SET = 64 /* + строка * 8 + вариант */, B_VEH = 200 /* + вид машины */
 };
 
 static const char *const ROWS[5] = {"Звук", "Музыка", "Графика", "Лучи", "Камера"};
@@ -61,7 +62,12 @@ int screens_layout(const Game *g, Btn out[24]) {
         for (int row = 0; row < 5; row++) {
             int count = OPTIONS[row][2] ? 3 : 2;
             float x0 = px + pw * 0.34f, sw = (pw * 0.64f) / count;
-            for (int k = 0; k < count; k++) n = add(out, n, B_SET + row * 8 + k, x0 + k * sw, (21.5f + row * 14.5f) * u, sw, 10 * u);
+            for (int k = 0; k < count; k++) n = add(out, n, B_SET + row * 8 + k, x0 + k * sw, (19 + row * 12.4f) * u, sw, 9.6f * u);
+        }
+        {   /* обновления: проверить и открыть страницу релизов */
+            float x0 = px + pw * 0.34f, sw = (pw * 0.64f) / 2;
+            n = add(out, n, B_UPD_CHECK, x0, (19 + 5 * 12.4f) * u, sw, 9.6f * u);
+            n = add(out, n, B_UPD_OPEN, x0 + sw, (19 + 5 * 12.4f) * u, sw, 9.6f * u);
         }
         break;
     }
@@ -75,6 +81,13 @@ int screens_layout(const Game *g, Btn out[24]) {
         break;
     }
     case SCR_PLAY:
+        if (g->veh_open) { /* меню транспорта: сетка карточек 4 в ряд и «закрыть» */
+            float pw = 150 * u < W - 8 * u ? 150 * u : W - 8 * u, px = (W - pw) / 2, gap = 2.2f * u, cw = (pw - 5 * gap) / 4, ch = 22 * u;
+            n = add(out, n, B_VCLOSE, px + pw - 24 * u, 7.5f * u, 22 * u, 9 * u);
+            for (int i = 0; i < VT_COUNT; i++) n = add(out, n, B_VEH + i, px + gap + (i % 4) * (cw + gap), 20 * u + (i / 4) * (ch + gap), cw, ch);
+            n = add(out, n, B_HWY, px + gap + (VT_COUNT % 4) * (cw + gap), 20 * u + (VT_COUNT / 4) * (ch + gap), cw, ch);
+            break;
+        }
         if (win_panel(g)) {
             n = add(out, n, B_NEXT, W / 2 - 34 * u, 55 * u, 68 * u, 13 * u);
             n = add(out, n, B_RESTART, W / 2 - 34 * u, 71 * u, 32.5f * u, 11 * u);
@@ -112,10 +125,11 @@ int screens_layout(const Game *g, Btn out[24]) {
         n = circle_button(out, n, B_VIEW, W - 42 * u, 10 * u, 6.5f * u);
         if (g->uav_eta > 0) n = circle_button(out, n, B_UAVCAM, W - 58 * u, 10 * u, 6.5f * u);
         /* оружие по краям: три слева, три справа; пальцы лежат на краях, середина экрана свободна */
-        for (int k = 0; k < TOOLS; k++) {
+        for (int k = 0; k < MENU_TOOLS; k++) {
             bool left = k < 3;
             n = add(out, n, B_HAMMER + k, left ? 2 * u : W - 14.5f * u, (left ? 33 : 21) * u + (k % 3) * 14.2f * u, 12.5f * u, 13 * u);
         }
+        n = add(out, n, B_SPAWN, W - 14.5f * u, 21 * u + 2 * 14.2f * u, 12.5f * u, 13 * u);
         if (g->nplaced) n = circle_button(out, n, B_DETONATE, W - 63 * u, 82 * u, 8.5f * u);
         break;
     }
@@ -151,13 +165,13 @@ static void setting(Game *g, int row, int k) {
 
 /* кнопки меню срабатывают, когда палец отпустили на них же */
 static void activate(Game *g, int b) {
-    if (b >= B_SET) {
+    if (b >= B_SET && b < B_VEH) {
         setting(g, (b - B_SET) / 8, (b - B_SET) % 8);
         audio_play(S_CLICK, 1, 0, 0, 0);
         return;
     }
     audio_play(b == B_PLAY || b == B_RESUME || b == B_NEXT || (b >= B_CARD && b < B_SET) ? S_CONFIRM : S_CLICK, 1, 0, 0, 0);
-    if (b >= B_CARD) { start_level(g, b - B_CARD); return; }
+    if (b >= B_CARD && b < B_SET) { start_level(g, b - B_CARD); return; }
     switch (b) {
     case B_PLAY: start_level(g, g->set.level); break;
     case B_MAPS: screens_go(g, SCR_MAPS); break;
@@ -171,12 +185,17 @@ static void activate(Game *g, int b) {
     case B_TO_MENU: to_menu(g); break;
     case B_NEXT: start_level(g, (g->level + 1) % LEVELS); break;
     case B_BACK: game_back(g); break;
+    case B_UPD_CHECK: update_check(); break;
+    case B_UPD_OPEN: update_open(); break;
     }
 }
 
 void game_back(Game *g) {
     switch (g->screen) {
-    case SCR_PLAY: screens_go(g, SCR_PAUSE); break;
+    case SCR_PLAY:
+        if (g->veh_open) g->veh_open = false;
+        else screens_go(g, SCR_PAUSE);
+        break;
     case SCR_PAUSE: screens_go(g, SCR_PLAY); break;
     case SCR_MAPS: screens_go(g, SCR_MENU); break;
     case SCR_SETTINGS: screens_go(g, g->back_to); break;
@@ -187,7 +206,11 @@ void game_suspend(Game *g) {
 }
 
 static void press(Game *g, int b) {
+    if (b >= B_VEH && b < B_VEH + VT_COUNT) { game_spawn_vehicle(g, b - B_VEH); return; }
     switch (b) {
+    case B_SPAWN: g->veh_open = true; audio_play(S_CLICK, 0.8f, 0, 0, 0); break;
+    case B_HWY: game_travel(g); break;
+    case B_VCLOSE: g->veh_open = false; audio_play(S_CLICK, 0.8f, 0, 0, 0); break;
     case B_USE: game_use_tool(g); break;
     case B_JUMP: game_jump(g); break;
     case B_SLOW: game_toggle_slow(g); break;
@@ -214,6 +237,155 @@ static void press(Game *g, int b) {
     }
 }
 
+
+/* ---------- геймпад ---------- */
+static float dead(float v) {
+    float a = fabsf(v);
+    if (a < 0.16f) return 0;
+    a = (a - 0.16f) / 0.84f;
+    return v < 0 ? -a : a;
+}
+static void pad_release(Game *g, int b) {
+    int n = 0;
+    for (int i = 0; i < g->nheld; i++)
+        if (!(g->held[i].id == PAD_ID && g->held[i].b == b)) g->held[n++] = g->held[i];
+    g->nheld = n;
+}
+/* нажатие «пальцем» в центре кнопки: так меню работают одинаково и с касанием, и с геймпадом */
+static void pad_tap(Game *g, const Btn *k) {
+    float x = k->x + k->w / 2, y = k->y + k->h / 2;
+    screens_touch(g, (Touch){PAD_ID, PHASE_DOWN, x, y});
+    screens_touch(g, (Touch){PAD_ID, PHASE_UP, x, y});
+}
+static void pad_focus_move(Game *g, const Btn *b, int n, int dx, int dy) {
+    int cur = -1;
+    for (int i = 0; i < n; i++) if (b[i].b == g->focus) cur = i;
+    if (cur < 0) { g->focus = n ? b[0].b : B_NONE; return; }
+    float cx = b[cur].x + b[cur].w / 2, cy = b[cur].y + b[cur].h / 2, best = 1e18f;
+    int pick = -1;
+    for (int i = 0; i < n; i++) {
+        if (i == cur) continue;
+        float ex = b[i].x + b[i].w / 2 - cx, ey = b[i].y + b[i].h / 2 - cy;
+        float along = ex * dx + ey * dy, across = fabsf(dx ? ey : ex);
+        if (along < 2) continue;
+        float cost = along + across * 2.2f;
+        if (cost < best) { best = cost; pick = i; }
+    }
+    if (pick >= 0) { g->focus = b[pick].b; audio_play(S_CLICK, 0.5f, 0, 0, 0); }
+}
+static int pad_tool_step(Game *g, int d) {
+    int t = (g->tool + d + MENU_TOOLS) % MENU_TOOLS;
+    if (g->tool >= MENU_TOOLS) t = 0;
+    return B_HAMMER + t;
+}
+void game_pad(Game *g, const Pad *p, float dt) {
+    if (!p->connected) {
+        if (g->pad.connected) {
+            if (g->moving && g->move_id == PAD_ID) g->moving = false;
+            if (g->looking && g->look_id == PAD_ID) g->looking = false;
+            pad_release(g, B_USE);
+        }
+        g->pad.connected = false;
+        g->pad.buttons = 0;
+        return;
+    }
+    uint32_t edge = p->buttons & ~g->pad.buttons;
+    bool active = edge || fabsf(p->lx) > 0.4f || fabsf(p->ly) > 0.4f || fabsf(p->rx) > 0.4f || fabsf(p->ry) > 0.4f || p->rt > 0.4f;
+    if (active) g->pad_used = true;
+    bool playing = g->screen == SCR_PLAY && !win_panel(g);
+    Btn b[24];
+    int n = screens_layout(g, b);
+    if (!playing || g->veh_open) {
+        /* меню: крестовина или левый стик двигают выбор, A нажимает, B — назад */
+        bool known = false;
+        for (int i = 0; i < n; i++) if (b[i].b == g->focus) known = true;
+        if (!known) g->focus = n ? b[0].b : B_NONE;
+        int dx = 0, dy = 0;
+        float sx = dead(p->lx), sy = dead(p->ly);
+        if ((p->buttons & PAD_LEFT) || sx < -0.6f) dx = -1;
+        if ((p->buttons & PAD_RIGHT) || sx > 0.6f) dx = 1;
+        if ((p->buttons & PAD_UP) || sy < -0.6f) dy = -1;
+        if ((p->buttons & PAD_DOWN) || sy > 0.6f) dy = 1;
+        if (dx || dy) {
+            g->pad_nav -= dt;
+            bool fresh = (edge & (PAD_LEFT | PAD_RIGHT | PAD_UP | PAD_DOWN)) != 0;
+            if (fresh || g->pad_nav <= 0) { pad_focus_move(g, b, n, dx, dy); g->pad_nav = fresh ? 0.38f : 0.14f; }
+        } else g->pad_nav = 0;
+        if (edge & PAD_A) for (int i = 0; i < n; i++) if (b[i].b == g->focus) { pad_tap(g, &b[i]); break; }
+        if (edge & PAD_B) game_back(g);
+        if (g->screen == SCR_PLAY && (edge & PAD_START) && !g->veh_open) press(g, B_PAUSE);
+        g->pad = *p;
+        return;
+    }
+    /* игра: стики */
+    float max = (float)g->h * 0.14f, u = (float)g->h / 100.0f;
+    float lx = dead(p->lx), ly = dead(p->ly), rx = dead(p->rx), ry = dead(p->ry);
+    bool lmoved = lx != 0 || ly != 0;
+    if (lmoved && (!g->moving || g->move_id == PAD_ID)) {
+        g->moving = true; g->move_id = PAD_ID;
+        g->move_start[0] = 22 * u; g->move_start[1] = 76 * u;
+        g->move_now[0] = g->move_start[0] + lx * max; g->move_now[1] = g->move_start[1] + ly * max;
+    } else if (!lmoved && g->moving && g->move_id == PAD_ID) g->moving = false;
+    if (g->piloting) {
+        bool rmoved = rx != 0 || ry != 0;
+        if (rmoved && (!g->looking || g->look_id == PAD_ID)) {
+            g->looking = true; g->look_id = PAD_ID;
+            g->look_start[0] = (float)g->w - 22 * u; g->look_start[1] = 76 * u;
+            g->look_now[0] = g->look_start[0] + rx * max; g->look_now[1] = g->look_start[1] + ry * max;
+        } else if (!rmoved && g->looking && g->look_id == PAD_ID) g->looking = false;
+    } else if (rx != 0 || ry != 0) {
+        const float rate[3] = {0.7f, 1.0f, 1.45f};
+        float k = rate[g->set.sense] * dt * 2.7f;
+        float ax = rx * fabsf(rx), ay = ry * fabsf(ry);
+        g->cam.yaw += ax * k;
+        g->cam.pitch = clampf(g->cam.pitch - ay * k * 0.8f, -1.35f, 1.35f);
+    }
+    /* кнопки */
+    int map[16] = {0};
+    if (g->piloting) {
+        map[0] = B_DROP; map[1] = B_RTH; map[2] = B_DMODE; map[3] = B_DRONE;
+        map[4] = B_GIMBAL; map[5] = B_FLIP; map[6] = B_UAVCAM; map[7] = B_PAUSE;
+    } else {
+        map[0] = B_JUMP; map[1] = B_CAR; map[2] = B_VIEW; map[3] = B_DRONE;
+        map[4] = -1; map[5] = -2; map[6] = B_UAVCAM; map[7] = B_PAUSE;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (!(edge & (1u << i)) || !map[i]) continue;
+        if (map[i] == -1) press(g, pad_tool_step(g, -1));
+        else if (map[i] == -2) press(g, pad_tool_step(g, 1));
+        else press(g, map[i]);
+    }
+    if (edge & PAD_LS) press(g, B_SLOW);
+    if (edge & PAD_RS) press(g, B_VIEW);
+    if (edge & PAD_UP) press(g, B_SPAWN);
+    if (edge & PAD_DOWN) press(g, B_DETONATE);
+    if (edge & PAD_LEFT) press(g, pad_tool_step(g, -1));
+    if (edge & PAD_RIGHT) press(g, pad_tool_step(g, 1));
+    /* правый курок — действие, удерживается (стрельба, бросок, удар) */
+    bool fire = p->rt > 0.45f;
+    bool was = g->pad.rt > 0.45f && g->pad.connected;
+    if (fire && !was) {
+        if (g->nheld < 16) { g->held[g->nheld].id = PAD_ID; g->held[g->nheld++].b = B_USE; }
+        press(g, B_USE);
+    } else if (!fire && was) pad_release(g, B_USE);
+    if (p->lt > 0.45f && !(g->pad.lt > 0.45f && g->pad.connected)) press(g, B_SLOW);
+    g->pad = *p;
+}
+bool game_pad_active(const Game *g) { return g->pad.connected && g->pad_used; }
+
+/* рамка выбора в меню */
+static void pad_focus_draw(Canvas c, const Game *g, const Btn *b, int n) {
+    if (!game_pad_active(g)) return;
+    bool menu = g->screen != SCR_PLAY || g->veh_open;
+    if (!menu) return;
+    float u = c.h / 100.0f;
+    for (int i = 0; i < n; i++)
+        if (b[i].b == g->focus) {
+            ui_frame(c, b[i].x - 0.8f * u, b[i].y - 0.8f * u, b[i].w + 1.6f * u, b[i].h + 1.6f * u, 3 * u, 0.7f * u, 0xFFD24A, 1);
+            return;
+        }
+}
+
 void screens_touch(Game *g, Touch t) {
     bool playing = g->screen == SCR_PLAY && !win_panel(g);
     if (t.phase == PHASE_DOWN) {
@@ -224,7 +396,7 @@ void screens_touch(Game *g, Touch t) {
         if (id) {
             if (g->nheld < 16) { g->held[g->nheld].id = t.id; g->held[g->nheld++].b = id; }
             if (playing) press(g, id);
-        } else if (g->screen == SCR_PLAY) {
+        } else if (g->screen == SCR_PLAY && !g->veh_open) {
             if (t.x < (float)g->w * 0.45f && !g->moving) {
                 g->moving = true;
                 g->move_id = t.id;
@@ -366,18 +538,35 @@ static void draw_settings(Canvas c, const Game *g, const Btn *b, int n) {
     button(c, g, find(b, n, B_BACK), "НАЗАД", false, 0, 1);
     const int value[5] = {g->set.sound, g->set.music, g->set.quality, g->set.rays, g->set.sense};
     for (int row = 0; row < 5; row++) {
-        float y = (21.5f + row * 14.5f) * u;
-        ui_rect(c, px, y - 1.5f * u, pw, 13 * u, 3 * u, PANEL, INK, 0.8f);
+        float y = (19 + row * 12.4f) * u;
+        ui_rect(c, px, y - 1.0f * u, pw, 11.6f * u, 3 * u, PANEL, INK, 0.8f);
         ui_text(c, px + 4 * u, y + 5 * u, 3.3f * u, 0, 0xFFFFFF, 1, ROWS[row]);
         const Btn *first = find(b, n, B_SET + row * 8);
         int count = OPTIONS[row][2] ? 3 : 2;
-        ui_rect(c, first->x, y, first->w * count, 10 * u, 5 * u, 0x070A0F, 0x070A0F, 0.75f);
+        ui_rect(c, first->x, y, first->w * count, 9.6f * u, 4.8f * u, 0x070A0F, 0x070A0F, 0.75f);
         for (int k = 0; k < count; k++) {
             const Btn *o = find(b, n, B_SET + row * 8 + k);
             bool on = value[row] == k;
             if (on) ui_rect(c, o->x + 0.6f * u, o->y + 0.6f * u, o->w - 1.2f * u, o->h - 1.2f * u, 4.4f * u, 0xFFC44A, ACCENT2, 1);
             ui_text(c, o->x + o->w / 2, o->y + o->h / 2, 2.8f * u, 1, on ? 0xFFFFFF : SOFT, 1, OPTIONS[row][k]);
         }
+    }
+    {   /* обновления */
+        float y = (19 + 5 * 12.4f) * u;
+        char tag[24], text[64];
+        int st = update_state(tag);
+        ui_rect(c, px, y - 1.0f * u, pw, 11.6f * u, 3 * u, PANEL, INK, 0.8f);
+        ui_text(c, px + 4 * u, y + 3.3f * u, 3.3f * u, 0, 0xFFFFFF, 1, "Обновление");
+        snprintf(text, sizeof text, st == UPD_BUSY ? "проверяю…" : st == UPD_NEW ? "вышла версия %s" : st == UPD_CURRENT ? "версия %s — свежая" : st == UPD_FAIL ? "нет связи с GitHub" : "сейчас %s", st == UPD_NEW || st == UPD_CURRENT ? tag : VERSION);
+        ui_text(c, px + 4 * u, y + 7.4f * u, 2.1f * u, 0, st == UPD_NEW ? ACCENT : SOFT, 1, text);
+        const Btn *k1 = find(b, n, B_UPD_CHECK), *k2 = find(b, n, B_UPD_OPEN);
+        ui_rect(c, k1->x, y, k1->w * 2, 9.6f * u, 4.8f * u, 0x070A0F, 0x070A0F, 0.75f);
+        bool d1 = is_held(g, B_UPD_CHECK), d2 = is_held(g, B_UPD_OPEN);
+        ui_rect(c, k1->x + 0.6f * u, k1->y + 0.6f * u, k1->w - 1.2f * u, k1->h - 1.2f * u, 4.4f * u, d1 ? 0x3A4658 : 0x1F2733, 0x1F2733, 1);
+        ui_text(c, k1->x + k1->w / 2, k1->y + k1->h / 2, 2.8f * u, 1, 0xFFFFFF, 1, st == UPD_BUSY ? "ЖДУ…" : "ПРОВЕРИТЬ");
+        bool hot = st == UPD_NEW;
+        ui_rect(c, k2->x + 0.6f * u, k2->y + 0.6f * u, k2->w - 1.2f * u, k2->h - 1.2f * u, 4.4f * u, hot ? 0xFFC44A : (d2 ? 0x3A4658 : 0x1F2733), hot ? ACCENT2 : 0x1F2733, 1);
+        ui_text(c, k2->x + k2->w / 2, k2->y + k2->h / 2, 2.8f * u, 1, 0xFFFFFF, 1, hot ? "СКАЧАТЬ" : "РЕЛИЗЫ");
     }
     ui_text(c, W / 2, 96.5f * u, 2.2f * u, 1, 0x8B97A8, 1, "«Быстро» — для слабого телефона или если он греется");
 }
@@ -822,8 +1011,74 @@ static void draw_uav_view(Canvas c, const Game *g, const Btn *b, int n) {
     if (g->msg && g->msg_time > 0) ui_text(c, W / 2, 22 * u, 2.8f * u, 1, 0xFFFFFF, clampf(g->msg_time * 2, 0, 1), g->msg);
 }
 
+/* силуэт машины сбоку: корпус, кабина и колёса зависят от вида; s — половина длины */
+static void icon_vehicle(Canvas c, float x, float y, float s, int type, uint32_t paint) {
+    /* кабина: начало и конец по длине (0..1), высота; кузов: высота нижней части */
+    static const float CAB[VT_COUNT][4] = {
+        {0.28f, 0.72f, 0.40f, 0.36f}, {0.36f, 0.70f, 0.28f, 0.28f}, {0.16f, 0.88f, 0.50f, 0.44f}, {0.08f, 0.44f, 0.44f, 0.38f},
+        {0.00f, 0.22f, 0.40f, 0.40f}, {0.28f, 0.72f, 0.40f, 0.36f}, {0.28f, 0.72f, 0.40f, 0.36f}, {0.00f, 0.22f, 0.40f, 0.40f},
+        {0.00f, 0.26f, 0.46f, 0.40f}, {0.00f, 0.24f, 0.46f, 0.40f}, {0.02f, 0.98f, 0.46f, 0.36f}};
+    const float *k = CAB[type % VT_COUNT];
+    float len = 2 * s, x0 = x - s, base = y + 0.1f * s;
+    /* высокий кузов у фургонов, скорой, грузовика и маршрутки */
+    bool box = type == VT_VAN || type == VT_AMBULANCE || type == VT_TRUCK;
+    ui_rect(c, x0, base - 0.5f * s, len, 0.55f * s, 0.12f * s, paint, paint, 1);
+    if (box) ui_rect(c, x0 + len * (type == VT_TRUCK ? 0.26f : 0.2f), base - 1.0f * s, len * (type == VT_TRUCK ? 0.74f : 0.8f), 0.55f * s, 0.1f * s, type == VT_TRUCK ? 0xE8ECF1 : paint, type == VT_TRUCK ? 0xE8ECF1 : paint, 1);
+    if (type == VT_PICKUP) ui_rect(c, x0 + len * 0.5f, base - 0.72f * s, len * 0.5f, 0.24f * s, 0.04f * s, paint, paint, 1);
+    else if (!box) ui_rect(c, x0 + len * k[0], base - 0.5f * s - k[3] * s, len * (k[1] - k[0]), k[3] * s + 0.1f * s, 0.14f * s, paint, paint, 1);
+    if (type == VT_BUS) for (int i = 0; i < 5; i++) ui_rect(c, x0 + len * (0.1f + i * 0.17f), base - 0.82f * s, len * 0.12f, 0.2f * s, 0.03f * s, INK, INK, 0.85f);
+    else if (type == VT_FIRE) ui_line(c, x0 + len * 0.3f, base - 0.62f * s, x0 + len * 0.98f, base - 0.62f * s, 0.07f * s, 0xE8ECF1, 1);
+    else ui_rect(c, x0 + len * (box ? 0.05f : k[0] + 0.05f), base - 0.5f * s - k[3] * s * 0.7f, len * 0.16f, k[3] * s * 0.5f, 0.03f * s, INK, INK, 0.8f);
+    if (type == VT_POLICE) { ui_rect(c, x0 + len * 0.42f, base - 0.58f * s - k[3] * s, len * 0.08f, 0.1f * s, 0, RED, RED, 1); ui_rect(c, x0 + len * 0.52f, base - 0.58f * s - k[3] * s, len * 0.08f, 0.1f * s, 0, 0x3366FF, 0x3366FF, 1); }
+    if (type == VT_TAXI) ui_rect(c, x0 + len * 0.44f, base - 0.6f * s - k[3] * s, len * 0.12f, 0.12f * s, 0.02f * s, 0xFFF3A0, 0xFFF3A0, 1);
+    if (type == VT_AMBULANCE) { ui_rect(c, x0 + len * 0.55f, base - 0.9f * s, len * 0.16f, 0.06f * s, 0, RED, RED, 1); ui_rect(c, x0 + len * 0.6f, base - 0.97f * s, len * 0.06f, 0.2f * s, 0, RED, RED, 1); }
+    for (int i = 0; i < 2; i++) {
+        float wx = x0 + len * (i ? 0.78f : 0.22f);
+        ui_circle(c, wx, base + 0.02f * s, 0.2f * s, INK, 1);
+        ui_circle(c, wx, base + 0.02f * s, 0.1f * s, 0xC9D1DB, 1);
+    }
+}
+static uint32_t paint_rgb(uint8_t m) { return car_paint_rgb(m); }
+static void draw_vehicles(Canvas c, const Game *g, const Btn *b, int n) {
+    float u = c.h / 100.0f, W = (float)c.w, pw = 150 * u < W - 8 * u ? 150 * u : W - 8 * u, px = (W - pw) / 2;
+    ui_rect(c, 0, 0, W, (float)c.h, 0, 0x05070B, 0x05070B, 0.5f);
+    ui_rect(c, px, 5 * u, pw, 90 * u, 4 * u, PANEL, INK, 0.9f);
+    ui_frame(c, px, 5 * u, pw, 90 * u, 4 * u, 0.3f * u, 0xFFFFFF, 0.16f);
+    ui_title(c, px + 6 * u, 12 * u, 5.6f * u, 0, 0xFFE08A, ACCENT2, 1, "ТРАНСПОРТ");
+    ui_text(c, px + 6 * u, 17.2f * u, 2.1f * u, 0, SOFT, 1, "машина появится перед вами");
+    button(c, g, find(b, n, B_VCLOSE), "ЗАКРЫТЬ", false, 0, 1);
+    char text[32];
+    for (int i = 0; i < VT_COUNT; i++) {
+        const Btn *k = find(b, n, B_VEH + i);
+        if (!k) continue;
+        bool down = is_held(g, k->b);
+        ui_rect(c, k->x, k->y, k->w, k->h, 3 * u, down ? 0x3A475A : 0x1C2430, down ? 0x2C3646 : 0x10151D, 0.95f);
+        ui_frame(c, k->x, k->y, k->w, k->h, 3 * u, 0.3f * u, 0xFFFFFF, 0.2f);
+        icon_vehicle(c, k->x + k->w / 2, k->y + 8.6f * u, k->w * 0.3f, i, paint_rgb(VTYPES[i].paint));
+        ui_text(c, k->x + k->w / 2, k->y + 14.4f * u, 2.5f * u, 1, 0xFFFFFF, 1, VTYPES[i].name);
+        float f = VTYPES[i].top / 72.0f;
+        ui_rect(c, k->x + 3 * u, k->y + 18.2f * u, k->w - 6 * u, 1.3f * u, 0.6f * u, 0x2B3442, 0x2B3442, 1);
+        ui_rect(c, k->x + 3 * u, k->y + 18.2f * u, (k->w - 6 * u) * f, 1.3f * u, 0.6f * u, ACCENT, ACCENT2, 1);
+        (void)text;
+    }
+    const Btn *k = find(b, n, B_HWY);
+    if (k) { /* переезд между городом и трассой */
+        bool down = is_held(g, k->b), back = game_on_highway(g);
+        ui_rect(c, k->x, k->y, k->w, k->h, 3 * u, down ? 0x2A5E86 : 0x1F4E78, 0x143550, 0.95f);
+        ui_frame(c, k->x, k->y, k->w, k->h, 3 * u, 0.3f * u, 0xA8D8FF, 0.5f);
+        ui_rect(c, k->x + k->w * 0.22f, k->y + 8.5f * u, k->w * 0.56f, 3.6f * u, 0.4f * u, 0x30343B, 0x30343B, 1);
+        for (int i = 0; i < 4; i++) ui_rect(c, k->x + k->w * (0.26f + i * 0.14f), k->y + 10.1f * u, k->w * 0.07f, 0.5f * u, 0, 0xFFFFFF, 0xFFFFFF, 0.9f);
+        ui_text(c, k->x + k->w / 2, k->y + 14.4f * u, 2.5f * u, 1, 0xFFFFFF, 1, back ? "В ГОРОД" : "НА ТРАССУ");
+        ui_text(c, k->x + k->w / 2, k->y + 18.6f * u, 1.7f * u, 1, 0xA8D8FF, 1, "быстрый переезд");
+    }
+}
+
 static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
     float u = c.h / 100.0f, W = (float)c.w, H = (float)c.h;
+    if (g->veh_open) {
+        draw_vehicles(c, g, b, n);
+        return;
+    }
     if (win_panel(g)) {
         draw_win(c, g, b, n);
         return;
@@ -891,7 +1146,7 @@ static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
     float x, y;
     /* выбор инструмента */
     const int ammo[TOOLS] = {0, g->grenades, g->dynamite, g->rockets, g->salvos, g->shaheds};
-    for (int i = 0; i < TOOLS; i++) {
+    for (int i = 0; i < MENU_TOOLS; i++) {
         k = find(b, n, B_HAMMER + i);
         bool on = g->tool == i;
         ui_rect(c, k->x, k->y, k->w, k->h, 3 * u, on ? 0xFFC44A : PANEL, on ? ACCENT2 : INK, on ? 0.95f : 0.55f);
@@ -901,6 +1156,12 @@ static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
             snprintf(text, sizeof text, "%d", ammo[i]);
             ui_text(c, k->x + k->w / 2, k->y + 11.6f * u, 2.2f * u, 1, 0xFFFFFF, 1, text);
         }
+    }
+    if ((k = find(b, n, B_SPAWN))) { /* вызов транспорта */
+        ui_rect(c, k->x, k->y, k->w, k->h, 3 * u, 0x1E6FD0, 0x154E94, 0.85f);
+        ui_frame(c, k->x, k->y, k->w, k->h, 3 * u, 0.35f * u, 0xFFFFFF, 0.35f);
+        icon_car(c, k->x + k->w / 2, k->y + 5.4f * u, 4.2f * u, 0xFFFFFF);
+        ui_text(c, k->x + k->w / 2, k->y + 11.2f * u, 1.7f * u, 1, 0xFFFFFF, 1, "ТРАНСП.");
     }
     /* действие и прыжок */
     k = find(b, n, B_USE);
@@ -986,6 +1247,7 @@ void screens_draw(Game *g, uint32_t *buf, int w, int h) {
     case SCR_PAUSE: draw_pause(c, g, b, n); break;
     case SCR_PLAY: draw_play(c, g, b, n); break;
     }
+    pad_focus_draw(c, g, b, n);
 }
 
 /* по этому числу видно, изменилась ли картинка интерфейса */
@@ -1005,10 +1267,10 @@ uint32_t game_hud_stamp(Game *g, int w, int h) {
     if (g->driving) {
         const Car *car = &g->world.car[g->driving - 1];
         MIX((int)(fabsf(car->speed) * 1.3f)); MIX((int)car->hp); MIX(car->flooded > 0.7f);
-    } MIX(g->rockets); MIX(g->salvos); MIX(g->uav_view); MIX((int)(g->uav_range)); MIX(g->shaheds); MIX(bots_alive(&g->world)); MIX(g->shot_down); MIX(g->uav_alert > 0); MIX((int)(g->clock * 4)); MIX((int)(g->uav_eta * 10)); MIX(g->world.drone.on && g->world.drone.armed); MIX((int)(g->recoil * 40)); MIX((int)(g->raise * 40)); MIX(g->slow); MIX((int)ceilf(g->hp)); MIX((int)(g->hurt * 20)); MIX(g->hp <= 0); MIX((int)(g->dead_time * 20)); MIX(g->tps); MIX(g->percent); MIX((int)g->time); MIX(g->hit_mark > 0);
+    } MIX(g->rockets); MIX(g->salvos); MIX(g->uav_view); MIX((int)(g->uav_range)); MIX(g->shaheds); MIX(bots_alive(&g->world)); MIX(g->shot_down); MIX(g->uav_alert > 0); MIX((int)(g->clock * 4)); MIX((int)(g->uav_eta * 10)); MIX(g->world.drone.on && g->world.drone.armed); MIX((int)(g->recoil * 40)); MIX((int)(g->raise * 40)); MIX(g->slow); MIX((int)ceilf(g->hp)); MIX((int)(g->hurt * 20)); MIX(g->hp <= 0); MIX((int)(g->dead_time * 20)); MIX(g->tps); MIX(g->veh_open); MIX(g->percent); MIX((int)g->time); MIX(g->hit_mark > 0);
     MIX(g->set.sound); MIX(g->set.music); MIX(g->set.quality); MIX(g->set.rays); MIX(g->set.sense); MIX(g->set.level);
     for (int i = 0; i < g->nheld; i++) MIX(g->held[i].b);
-    MIX(g->moving);
+    MIX(g->moving); MIX(game_pad_active(g)); MIX(g->focus); { char tg[24]; MIX(update_state(tg)); }
     if (g->moving) { MIX((int)g->move_start[0]); MIX((int)g->move_start[1]); MIX((int)g->move_now[0]); MIX((int)g->move_now[1]); }
     /* пока идёт появление, перерисовываем каждый кадр */
     if (g->screen_time < 1.0f) MIX((int)(g->screen_time * 1000));

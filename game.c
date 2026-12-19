@@ -165,6 +165,7 @@ void game_load(Game *g, int level) {
     }
     g->cam = (Camera){{level ? 64.0f : 96.0f, GROUND + 5.0f, start_z[level]}, 0, level ? 0.2f : 0.04f};
     g->vy = g->cooldown = g->shake = g->time = 0;
+    g->veh_open = false; g->spawned = 0;
     g->hp = PLAYER_HP; g->hurt = g->invuln = g->calm = g->dead_time = g->coyote = g->walk_amp = 0; g->safe_ok = false; g->tp_dist = 2;
     g->step_walk = g->win_time = g->hit_mark = g->time_in = g->percent_wait = 0;
     g->percent = 0;
@@ -806,16 +807,10 @@ static void leave_car(Game *g) {
     g->cam.pos[1] = c[1] + 12;
     g->cam.pos[2] = c[2];
 }
-void game_car(Game *g) {
-    if (g->driving) {
-        leave_car(g);
-        audio_play(S_PLACE, 0.8f, 0, 0, 0);
-        return;
-    }
-    int i = find_car(g) - 1;
-    if (i < 0 || !car_wake(&g->world, i)) return;
+static void enter_car(Game *g, int i) {
     Car *car = &g->world.car[i];
     car->driven = true;
+    car->ai = false;
     car->still = 0;
     g->world.body[car->body].asleep = false;
     g->driving = i + 1;
@@ -825,6 +820,87 @@ void game_car(Game *g) {
     g->seen_yaw = g->cam.yaw;
     g->seen_pitch = g->cam.pitch = -0.22f;
     audio_play(S_PLACE, 1, 0, 0, 0);
+}
+void game_car(Game *g) {
+    if (g->driving) {
+        leave_car(g);
+        audio_play(S_PLACE, 0.8f, 0, 0, 0);
+        return;
+    }
+    int i = find_car(g) - 1;
+    if (i < 0 || !car_wake(&g->world, i)) return;
+    enter_car(g, i);
+}
+
+bool game_on_highway(const Game *g) {
+    const World *w = &g->world;
+    if (!w->stream) return false;
+    float gz = (float)w->oz + g->cam.pos[2];
+    return gz > (float)(HWY_CZ * CH) - 70 && gz < (float)((HWY_CZ + 1) * CH) + 40;
+}
+/* перенос между городом и трассой: окно подгружаемого мира переезжает целиком */
+static void game_shift(Game *g, int dx, int dz);
+void game_travel(Game *g) {
+    World *w = &g->world;
+    g->veh_open = false;
+    if (!w->stream) { say(g, "ТРАССА — ТОЛЬКО В БОЛЬШОМ ГОРОДЕ"); return; }
+    if (g->driving || g->piloting || g->hp <= 0) return;
+    bool to_hwy = !game_on_highway(g);
+    float gx = (float)w->ox + g->cam.pos[0], gz = to_hwy ? (float)(HWY_CZ * CH + 36) : 18.0f;
+    if (!to_hwy) gx = 96;
+    int tcx = (int)floorf((gx - 256) / CH + 0.5f), tcz = to_hwy ? HWY_CZ - 1 : 0;
+    if (tcx < CHUNK_X0) tcx = CHUNK_X0;
+    if (tcx > CHUNK_X1 - SX / CH) tcx = CHUNK_X1 - SX / CH;
+    int dcx = tcx - w->ox / CH, dcz = tcz - w->oz / CH;
+    if ((dcx || dcz) && stream_shift(w, dcx, dcz)) game_shift(g, dcx * CH, dcz * CH);
+    g->cam.pos[0] = gx - (float)w->ox;
+    g->cam.pos[1] = GROUND + EYE + 0.3f;
+    g->cam.pos[2] = gz - (float)w->oz;
+    g->cam.yaw = to_hwy ? 1.5708f : 0.0f;
+    g->cam.pitch = 0.0f;
+    g->vy = 0;
+    g->safe_ok = false;
+    g->tps = g->tps;
+    fog_snap(w);
+    audio_play(S_CONFIRM, 0.9f, 0, 0, 0);
+    say(g, to_hwy ? "СКОРОСТНАЯ ТРАССА" : "ГОРОДОК");
+}
+/* вызвать машину: ищем свободную площадку впереди, ставим и садимся за руль */
+void game_spawn_vehicle(Game *g, int type) {
+    World *w = &g->world;
+    g->veh_open = false;
+    if (g->driving || g->piloting || g->hp <= 0) return;
+    type = (type % VT_COUNT + VT_COUNT) % VT_COUNT;
+    float fx = sinf(g->cam.yaw), fz = cosf(g->cam.yaw);
+    int heading = fabsf(fz) >= fabsf(fx) ? (fz > 0 ? 2 : 0) : (fx > 0 ? 3 : 1); /* нос по взгляду */
+    int bx = heading & 1 ? CAR_D : CAR_W, bz = heading & 1 ? CAR_W : CAR_D;
+    for (int pass = 0; pass < 2; pass++)
+        for (float d = 14; d <= 46; d += 2) {
+            float ang = pass ? 1.5708f : 0, ca = cosf(ang), sa = sinf(ang), dx = fx * ca - fz * sa, dz = fx * sa + fz * ca;
+            int x0 = (int)(g->cam.pos[0] + dx * d) - bx / 2, z0 = (int)(g->cam.pos[2] + dz * d) - bz / 2;
+            if (x0 < 4 || z0 < 4 || x0 + bx > SX - 4 || z0 + bz > SZ - 4) continue;
+            bool ok = true;
+            for (int z = z0; z < z0 + bz && ok; z++)
+                for (int x = x0; x < x0 + bx && ok; x++) {
+                    if (get_voxel(w, x, GROUND - 1, z) == AIR || w->water[IDX(x, GROUND, z)]) ok = false;
+                    for (int y = GROUND; y < GROUND + CAR_H && ok; y++)
+                        if (get_voxel(w, x, y, z) != AIR) ok = false;
+                }
+            if (!ok) continue;
+            static const uint8_t PAINTS[5] = {RED, BLUE, GREEN, WHITE, YELLOW};
+            bool civil = type == VT_SEDAN || type == VT_SPORT || type == VT_JEEP || type == VT_PICKUP || type == VT_VAN || type == VT_TRUCK || type == VT_BUS;
+            uint8_t paint = civil ? PAINTS[(g->spawned + type) % 5] : VTYPES[type].paint;
+            int slot = car_register_type(w, x0, z0, paint, heading, type);
+            if (slot < 0) { say(g, "СЛИШКОМ МНОГО МАШИН"); return; }
+            car_place(w, slot);
+            g->spawned++;
+            w->dirty = true;
+            if (!car_wake(w, slot)) { say(g, "НЕ УДАЛОСЬ ПОСТАВИТЬ МАШИНУ"); return; }
+            enter_car(g, slot);
+            say(g, VTYPES[type].name);
+            return;
+        }
+    say(g, "НЕТ МЕСТА ДЛЯ МАШИНЫ");
 }
 static void drive_input(Game *g) {
     Car *car = &g->world.car[g->driving - 1];
@@ -1212,7 +1288,7 @@ static void drone_watch(Game *g, float dt) {
 /* события физики превращаем в звуки и тряску */
 static void events(Game *g) {
     World *w = &g->world;
-    int crashes = 0, breaks = 0, blasts = 0, shots = 0;
+    int crashes = 0, breaks = 0, blasts = 0, shots = 0, steps = 0;
     for (int i = 0; i < w->nevent; i++) {
         const Event *e = &w->event[i];
         float dist = 0;
@@ -1243,6 +1319,9 @@ static void events(Game *g) {
         } else if (e->kind == EV_SHOT && shots < 2) {
             shots++;
             sound_at(g, S_RIFLE, e->pos, e->power);
+        } else if (e->kind == EV_FOOT && steps < 1 && dist < 70 * 70) {
+            steps++;
+            sound_at(g, S_STEP, e->pos, e->power);
         } else if (e->kind == EV_SPLASH && crashes < 3) {
             crashes++;
             sound_at(g, S_SPLASH, e->pos, e->power * 1.2f);
@@ -1458,6 +1537,7 @@ void game_update(Game *g, float dt) {
     } else if (g->hp > 0)
         walk(g, dt);
     hazards(g, dt);
+    traffic_update(&g->world, g->cam.pos, dt);
     tps_update(g, dt);
     grenades(g, dt * slow);
     float impact = world_step(&g->world, dt * slow);
@@ -2076,6 +2156,16 @@ static void player_tests(Game *g) {
     fixed_world = true;
 }
 
+#include "net.h"
+/* поддельная сеть для проверки окна обновлений */
+static const char *fake_json;
+static int fake_opened;
+bool net_get(const char *url, char *out, int cap) {
+    if (!fake_json || cap < 2) return false;
+    snprintf(out, (size_t)cap, "%s", fake_json);
+    return true;
+}
+void net_open(const char *url) { fake_opened += strcmp(url, UPDATE_PAGE) == 0; }
 int main(void) {
     Game *g = game_new(0);
     World *w = &g->world;
@@ -2102,6 +2192,7 @@ int main(void) {
     after_damage(w);
     run(w, 3);
     CHECK(before == count_high(w), "городок рушится сам");
+    bots_clear(w); /* проходимость здания проверяем без солдат: они стоят там, где им положено */
     explore(g);
     const struct { const char *name; int x, z, y; } places[] = {
         {"магазин у кассы", 70, 55, GROUND}, {"магазин между полками", 66, 41, GROUND}, {"кафе", 119, 68, GROUND},
@@ -2344,6 +2435,178 @@ int main(void) {
     }
     /* инструменты и все экраны: тыкаем в настоящие кнопки */
     static uint32_t layer[1600 * 720];
+    /* меню транспорта: каждый вид вызывается, едет и не ломает физику */
+    {
+        for (int t = 0; t < VT_COUNT; t++) {
+            game_load(g, 0);
+            screens_go(g, SCR_PLAY);
+            g->cam = (Camera){{96, GROUND + 5, 60}, 0.0f, 0.0f};
+            for (int i = 0; i < 5; i++) game_update(g, 1.0f / 30);
+            g->veh_open = true;
+            Btn bt[24];
+            int nb = screens_layout(g, bt), found = 0;
+            for (int i = 0; i < nb; i++) found += bt[i].b == 200 + t;
+            CHECK(found == 1 && nb == VT_COUNT + 2, "меню транспорта: нет карточки %d (%d кнопок)", t, nb);
+            game_spawn_vehicle(g, t);
+            CHECK(g->driving && !g->veh_open, "вид %d не появился (%s)", t, g->msg ? g->msg : "");
+            if (!g->driving) continue;
+            Car *car = &w->car[g->driving - 1];
+            CHECK(car->type == t, "у машины %d не тот вид %d", t, car->type);
+            float top = 0;
+            g->moving = true; g->move_start[0] = g->move_now[0] = 300; g->move_start[1] = 300; g->move_now[1] = 300 - g->h * 0.14f;
+            for (int i = 0; i < 150; i++) {
+                game_update(g, 1.0f / 30);
+                float sp = car->speed < 0 ? -car->speed : car->speed;
+                if (sp > top) top = sp;
+                CHECK(finite_f(w->body[car->body].pos[0]) && finite_f(w->body[car->body].pos[1]), "вид %d: NaN", t);
+            }
+            printf("транспорт %-11s: разгон до %.1f\n", VTYPES[t].name, (double)top);
+            CHECK(top > 14, "вид %d не едет: %.1f", t, (double)top);
+            g->moving = false;
+            game_car(g);
+        }
+        /* карточки рисуются без ошибок */
+        game_load(g, 0);
+        screens_go(g, SCR_PLAY);
+        g->veh_open = true;
+        static uint32_t vbuf[1600 * 720];
+        game_draw(g, vbuf, 1600, 720, 1);
+        g->veh_open = false;
+    }
+    /* обновления: сравнение версий, разбор ответа GitHub и кнопки в настройках */
+    {
+        CHECK(update_version_newer("v0.17", "0.16") && update_version_newer("0.16.1", "0.16") && update_version_newer("v1.0", "0.99"), "новая версия не распознана");
+        CHECK(!update_version_newer("v0.16", "0.16") && !update_version_newer("0.9", "0.16") && !update_version_newer("мусор", "0.16"), "старая версия принята за новую");
+        char tg[24];
+        CHECK(update_parse("{\"id\":1,\"tag_name\": \"v0.20\",\"name\":\"x\"}", tg) && !strcmp(tg, "0.20"), "разбор tag_name: %s", tg);
+        CHECK(!update_parse("{\"message\":\"Not Found\"}", tg) && !update_parse("{\"tag_name\":\"\"}", tg), "пустой ответ принят за версию");
+        fake_json = "{\"tag_name\":\"v9.9\",\"html_url\":\"https://example\"}";
+        game_load(g, 0);
+        g->w = 1200; g->h = 560;
+        screens_go(g, SCR_SETTINGS);
+        Btn bt[24];
+        int nb = screens_layout(g, bt), kc = -1, ko = -1;
+        for (int i = 0; i < nb; i++) { if (bt[i].b == 34) kc = i; if (bt[i].b == 35) ko = i; }
+        CHECK(kc >= 0 && ko >= 0, "в настройках нет кнопок обновления");
+        if (kc >= 0 && ko >= 0) {
+            float bottom = bt[kc].y + bt[kc].h;
+            CHECK(bottom < 560 * 0.93f, "строка обновления выходит за экран: %.0f", (double)bottom);
+            for (int i = 0; i < nb; i++) for (int j = i + 1; j < nb; j++) {
+                bool overlap = bt[i].x < bt[j].x + bt[j].w - 1 && bt[j].x < bt[i].x + bt[i].w - 1 && bt[i].y < bt[j].y + bt[j].h - 1 && bt[j].y < bt[i].y + bt[i].h - 1;
+                CHECK(!overlap, "кнопки настроек %d и %d перекрываются", bt[i].b, bt[j].b);
+            }
+            float x = bt[kc].x + bt[kc].w / 2, y = bt[kc].y + bt[kc].h / 2;
+            game_touch(g, (Touch){0, PHASE_DOWN, x, y});
+            game_touch(g, (Touch){0, PHASE_UP, x, y});
+            int st = 0;
+            for (int i = 0; i < 200 && (st = update_state(tg)) <= UPD_BUSY; i++) usleep(10000);
+            CHECK(st == UPD_NEW && !strcmp(tg, "9.9"), "проверка: состояние %d, версия %s", st, tg);
+            x = bt[ko].x + bt[ko].w / 2; y = bt[ko].y + bt[ko].h / 2;
+            game_touch(g, (Touch){0, PHASE_DOWN, x, y});
+            game_touch(g, (Touch){0, PHASE_UP, x, y});
+            CHECK(fake_opened == 1, "страница релизов не открылась");
+            static uint32_t shot[1200 * 560];
+            game_hud(g, shot, 1200, 560);
+            fake_json = "{\"tag_name\":\"v0.16\"}";
+            update_check();
+            for (int i = 0; i < 200 && update_state(tg) <= UPD_BUSY; i++) usleep(10000);
+            CHECK(update_state(tg) == UPD_CURRENT, "та же версия должна быть «свежая»");
+            fake_json = 0;
+            update_check();
+            for (int i = 0; i < 200 && update_state(tg) == UPD_BUSY; i++) usleep(10000);
+            CHECK(update_state(tg) == UPD_FAIL, "без сети должна быть ошибка");
+            printf("обновления: версии, разбор, кнопки, нет сети — работают\n");
+        }
+        screens_go(g, SCR_PLAY);
+    }
+    /* геймпад: стики ходят и вертят камеру, кнопки работают, меню листается крестовиной */
+    {
+        game_load(g, 0);
+        screens_go(g, SCR_PLAY);
+        g->cam = (Camera){{96, GROUND + 5, 60}, 0.0f, 0.0f};
+        for (int i = 0; i < 20; i++) game_update(g, 1.0f / 30);
+        g->w = 1200; g->h = 560;
+        float x0 = g->cam.pos[0], z0 = g->cam.pos[2], yaw0 = g->cam.yaw;
+        Pad p = {true, 0, -1, 0.8f, 0, 0, 0, 0};
+        for (int i = 0; i < 30; i++) { game_pad(g, &p, 1.0f / 30); game_update(g, 1.0f / 30); }
+        float moved = sqrtf((g->cam.pos[0] - x0) * (g->cam.pos[0] - x0) + (g->cam.pos[2] - z0) * (g->cam.pos[2] - z0));
+        CHECK(moved > 4, "левый стик не двигает: %.2f", (double)moved);
+        CHECK(fabsf(g->cam.yaw - yaw0) > 0.5f, "правый стик не вертит камеру");
+        p.lx = p.ly = p.rx = p.ry = 0;
+        game_pad(g, &p, 1.0f / 30);
+        CHECK(!g->moving, "стик отпущен, а движение осталось");
+        int t0 = g->tool;
+        p.buttons = PAD_RB; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        CHECK(g->tool == (t0 + 1) % MENU_TOOLS, "RB не меняет оружие: %d -> %d", t0, g->tool);
+        g->cam = (Camera){{96, GROUND + 5, 60}, 0.0f, 0.0f};
+        p.buttons = PAD_UP; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        CHECK(g->veh_open, "крестовина вверх не открыла меню транспорта");
+        p.buttons = PAD_RIGHT; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        p.buttons = PAD_DOWN; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        int want = g->focus - 200; /* B_VEH */
+        p.buttons = PAD_A; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        for (int i = 0; i < 3; i++) game_update(g, 1.0f / 30);
+        CHECK(!g->veh_open && g->driving, "A в меню транспорта не посадила в машину (выбор %d, меню %d, фраза %s)", want, g->veh_open, g->msg ? g->msg : "-");
+        if (g->driving) CHECK(g->world.car[g->driving - 1].type == want, "выбрана одна машина, появилась другая");
+        /* руль и газ: левый стик */
+        p.ly = -1; p.lx = 0;
+        for (int i = 0; i < 60; i++) { game_pad(g, &p, 1.0f / 30); game_update(g, 1.0f / 30); }
+        float sp = g->driving ? fabsf(g->world.car[g->driving - 1].speed) : 0;
+        CHECK(sp > 8, "газ на стике не разгоняет: %.1f", (double)sp);
+        p.ly = 0; p.buttons = PAD_B; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        CHECK(!g->driving, "B не выводит из машины");
+        p.buttons = PAD_START; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        CHECK(g->screen == SCR_PAUSE, "Start не ставит паузу");
+        p.buttons = PAD_B; game_pad(g, &p, 1.0f / 30);
+        p.buttons = 0; game_pad(g, &p, 1.0f / 30);
+        CHECK(g->screen == SCR_PLAY, "B в паузе не возвращает в игру");
+        p.connected = false; game_pad(g, &p, 1.0f / 30);
+        CHECK(!g->moving && !game_pad_active(g), "после отключения геймпад ещё «активен»");
+        printf("геймпад: ходьба, камера, оружие, меню транспорта, машина, пауза — работают\n");
+    }
+    /* скоростная трасса: переезд, машины едут по своим полосам и не копятся */
+    {
+        game_load(g, 0);
+        screens_go(g, SCR_PLAY);
+        for (int i = 0; i < 5; i++) game_update(g, 1.0f / 30);
+        CHECK(!game_on_highway(g), "на старте мы уже на трассе");
+        game_travel(g);
+        CHECK(game_on_highway(g), "переезд на трассу не удался");
+        float gz0 = (float)w->oz + g->cam.pos[2];
+        CHECK(gz0 > HWY_CZ * CH && gz0 < HWY_CZ * CH + 60, "стоим не на обочине трассы: %.1f", (double)gz0);
+        int seen = 0, peak = 0;
+        float lane_err = 0, speed_sum = 0;
+        long samples = 0;
+        for (int i = 0; i < 900; i++) {
+            game_update(g, 1.0f / 30);
+            int n = traffic_count(w);
+            if (n > peak) peak = n;
+            for (int k = 0; k < w->ncar; k++) {
+                const Car *c = &w->car[k];
+                if (!c->ai || c->state != CAR_LIVE) continue;
+                const Body *b = &w->body[c->body];
+                float gz = (float)w->oz + b->pos[2], best = 1e9f;
+                for (int d = 0; d < 2; d++)
+                    for (int l = 0; l < 3; l++) { float e = fabsf(gz - hwy_lane_z(d, l)); if (e < best) best = e; }
+                if (i > 300) { lane_err += best; speed_sum += fabsf(c->speed); samples++; }
+                seen++;
+                CHECK(finite_f(b->pos[0]) && finite_f(b->pos[2]), "машина на трассе: NaN");
+            }
+        }
+        printf("трасса: одновременно машин до %d, средняя ошибка полосы %.2f, средняя скорость %.1f\n", peak, samples ? (double)(lane_err / samples) : -1.0, samples ? (double)(speed_sum / samples) : -1.0);
+        CHECK(peak >= 3, "на трассе мало машин: %d", peak);
+        CHECK(samples > 0 && lane_err / samples < 2.5f, "машины не держат полосу: %.2f", samples ? (double)(lane_err / samples) : 99.0);
+        CHECK(samples > 0 && speed_sum / samples > 15, "машины на трассе стоят");
+        game_travel(g);
+        CHECK(!game_on_highway(g), "переезд обратно не удался");
+    }
     /* вода: стоит в бассейне, выливается через пролом, бьёт из гидранта */
     {
         game_load(g, 0);

@@ -10,7 +10,7 @@
 #define NCX (CHUNK_X1 - CHUNK_X0)
 #define NCZ (CHUNK_Z1 - CHUNK_Z0)
 
-typedef struct { int x, z; uint8_t paint, heading; } CarRec;
+typedef struct { int x, z; uint8_t paint, heading, type; } CarRec;
 typedef struct {
     bool have;
     int top, len;
@@ -197,7 +197,7 @@ static void evict(World *w, int ci, int cj) {
     for (int k = 0; k < w->ncar; k++) {
         Car *q = &w->car[k];
         if (q->state == CAR_NONE || !in_chunk(q->x, q->z, ci, cj)) continue;
-        if (q->state == CAR_PARKED) c->car[c->ncar++] = (CarRec){q->x - bx, q->z - bz, q->paint, q->heading};
+        if (q->state == CAR_PARKED) c->car[c->ncar++] = (CarRec){q->x - bx, q->z - bz, q->paint, q->heading, q->type};
         else if (q->driven) continue; /* за рулём игрок: машина остаётся */
         else if (q->body >= 0 && w->body[q->body].used) body_free(w, q->body);
         q->state = CAR_NONE;
@@ -232,7 +232,7 @@ static void load(World *w, int ci, int cj) {
         for (int k = 0; k < c->nbot; k++) { spots[k][0] = c->bot[k][0] + bx; spots[k][1] = c->bot[k][1] + bz; }
         bots_spawn(w, spots, c->nbot);
     }
-    for (int k = 0; k < c->ncar; k++) car_register(w, c->car[k].x + bx, c->car[k].z + bz, c->car[k].paint, c->car[k].heading);
+    for (int k = 0; k < c->ncar; k++) car_register_type(w, c->car[k].x + bx, c->car[k].z + bz, c->car[k].paint, c->car[k].heading, c->car[k].type);
     chunk_free(c); /* дальше кусок живёт в окне; при выходе запишется заново */
 }
 
@@ -296,10 +296,11 @@ void world_translate(World *w, int dx, int dz) {
         u->pos[0] -= fx; u->pos[2] -= fz; u->target[0] -= fx; u->target[2] -= fz;
         if (!w->body[u->body].used) u->on = false;
     }
+    w->threat[0] -= fx; w->threat[2] -= fz;
     for (int k = 0; k < MAX_BOTS; k++) {
         Bot *b = &w->bot[k];
         if (!b->on) continue;
-        b->pos[0] -= fx; b->pos[2] -= fz; b->home[0] -= fx; b->home[2] -= fz;
+        b->pos[0] -= fx; b->pos[2] -= fz; b->home[0] -= fx; b->home[2] -= fz; b->go[0] -= fx; b->go[1] -= fz;
         if (!w->body[b->body].used) b->on = false;
     }
 }

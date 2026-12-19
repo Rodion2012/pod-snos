@@ -252,6 +252,12 @@ void body_move(World *w, int index, const float pos[3], const float q[4]) {
     update_pose(b);
 }
 void body_free(World *w, int index) { free_body(w, &w->body[index]); }
+void body_set_voxels(World *w, int index, const uint8_t *vox) {
+    Body *b = &w->body[index];
+    if (!b->used) return;
+    memcpy(b->vox, vox, (size_t)b->w * b->h * b->d);
+    b->version = ++w->version;
+}
 void body_reshape(World *w, int index) {
     Body *b = &w->body[index];
     float old[3], move[3], at[3];

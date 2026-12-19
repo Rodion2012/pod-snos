@@ -8,6 +8,7 @@
 #define TPS_DIST 15.0f
 #define LEVELS 4
 enum { HAMMER, GRENADE, DYNAMITE, LAUNCHER, SALVO, SHAHED, TOOLS };
+#define MENU_TOOLS 5 /* в меню оружия шахеда нет: он остался в движке только для испытаний */
 #define SALVO_SIZE 12 /* ракет в одном залпе СЗО */
 enum { SCR_MENU, SCR_MAPS, SCR_SETTINGS, SCR_PLAY, SCR_PAUSE };
 enum { Q_AUTO, Q_FAST, Q_NICE };
@@ -39,6 +40,10 @@ struct Game {
     bool moving, looking;
     float move_start[2], move_now[2], look_at[2];
     struct { int id, b; } held[16];
+    Pad pad;                        /* последнее состояние геймпада */
+    bool pad_used;                  /* геймпадом уже пользовались: показываем рамку выбора */
+    int focus;                      /* какая кнопка выбрана в меню (по геймпаду) */
+    float pad_nav;                  /* повтор при удержании крестовины */
     int nheld, w, h;
     Frame *frame;
     float hit_mark, time_in, percent_wait;
@@ -56,6 +61,8 @@ struct Game {
     float hp, hurt, invuln, calm, dead_time, safe[3], safe_wait, coyote; /* здоровье игрока, красная вспышка, неуязвимость после удара, последнее безопасное место */
     float walk_phase, walk_amp, tp_dist; /* шаг фигурки и расстояние камеры за спиной */
     bool tps, safe_ok;                  /* вид от третьего лица */
+    bool veh_open;                      /* открыто меню транспорта */
+    int spawned;                        /* сколько машин вызвано за уровень (для разных цветов) */
     /* дрон: смотрим его камерой, слева стик тяги и рыскания, справа — наклона */
     bool piloting;
     int charges;
@@ -85,6 +92,9 @@ void game_detonate(Game *);
 void game_jump(Game *);
 void game_view_toggle(Game *);   /* вид от первого/третьего лица */
 void game_hurt(Game *, float dmg);
+void game_travel(Game *);                  /* из города на трассу и обратно */
+bool game_on_highway(const Game *);
+void game_spawn_vehicle(Game *, int type); /* поставить машину впереди и сразу сесть */
 void game_toggle_slow(Game *);
 void game_car(Game *); /* сесть в машину или выйти */
 void game_drone(Game *);        /* взять управление дроном или вернуться к себе */
@@ -101,6 +111,7 @@ void game_save(const Game *);
 
 /* экраны */
 void screens_touch(Game *, Touch);
+#define PAD_ID 900 /* номер «пальца» геймпада */
 void screens_draw(Game *, uint32_t *buf, int w, int h);
 void screens_go(Game *, int screen);
 int screens_layout(const Game *, Btn out[24]);

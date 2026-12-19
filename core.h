@@ -59,11 +59,11 @@ typedef struct {
 typedef struct { int x, y, z, left; bool on; float spray; } Source;
 enum { CAR_NONE, CAR_PARKED, CAR_LIVE };
 typedef struct {
-    uint8_t state, paint, heading; /* heading: куда смотрит нос припаркованной: -z, -x, +z, +x */
-    bool driven, dead, handbrake, boom;
+    uint8_t state, paint, heading, type; /* type: вид машины VT_*; heading: куда смотрит нос припаркованной: -z, -x, +z, +x */
+    bool driven, dead, handbrake, boom, ai; /* ai: едет сам по трассе */
     int x, z, body;
     float hp, gas, steer, angle;   /* angle — поворот передних колёс */
-    float flooded, hit_wait, smoke_wait, over, still, speed, grounded;
+    float flooded, hit_wait, smoke_wait, over, still, speed, grounded, want_speed, stuck;
     uint8_t wheels;                /* какие колёса на месте: биты 0..3 */
 } Car;
 /* дрон: четырёхлопастный квадрокоптер из кубиков; один на игрока */
@@ -96,9 +96,15 @@ typedef struct {
 typedef struct { bool on; int body; float pos[3], dir[3], target[3], age, hp; } Uav; /* дрон-камикадзе: прямой заход на цель */
 #define MAX_BOTS 12
 /* солдат ПВО: смотрит, ходит по тротуару, стреляет очередями по шахедам и дрону */
-typedef struct { bool on; int body; float pos[3], yaw, hp, fire_wait, burst, walk, dir[2], home[3], seen; int target; } Bot;
+enum { BS_PATROL, BS_POST, BS_ENGAGE, BS_COVER };
+typedef struct {
+    bool on; int body; float pos[3], yaw, hp, fire_wait, burst, walk, dir[2], home[3], seen; int target;
+    uint8_t state; bool crouched;
+    float skill, track, reload, rest, scare, phase, speed, recoil, point, lost, go[2], leash, look;
+    int ammo; uint32_t pose;
+} Bot; /* солдат ПВО: умеет ходить, бегать, приседать, целиться, перезаряжаться и прятаться от взрыва */
 typedef struct { int i; float time, life; uint8_t was; } Burn;
-enum { EV_BREAK, EV_BLAST, EV_IMPACT, EV_IGNITE, EV_SPLASH, EV_SHOT };
+enum { EV_BREAK, EV_BLAST, EV_IMPACT, EV_IGNITE, EV_SPLASH, EV_SHOT, EV_FOOT };
 typedef struct { uint8_t kind, mat; float pos[3], power; } Event;
 typedef struct { float pos[3], delay; } Pending;
 typedef struct {
@@ -137,6 +143,7 @@ typedef struct {
     Uav uav[MAX_UAV];
     Bot bot[MAX_BOTS];
     int uav_shot, bots_lost, bots_shots; /* сбито шахедов, потеряно солдат, выстрелов очередями: игра забирает и обнуляет */
+    float alarm, threat[3];            /* тревога: сколько секунд ещё; где в последний раз видели угрозу */
     bool fog_on;                       /* у края подгружаемого окна город тонет в дымке */
     float fog[4];                      /* x0, z0, x1, z1: где дымка кончается, в клетках окна */
     bool stream;                       /* мир подгружается кусками: окно сдвигается за игроком */
@@ -186,8 +193,13 @@ void water_flow(const World *, const float p[3], float out[2]);
 void water_splash(World *, const float c[3], float r);
 
 /* машины */
-void car_model(uint8_t out[CAR_D][CAR_H][CAR_W], uint8_t paint);
+enum { VT_SEDAN, VT_SPORT, VT_JEEP, VT_PICKUP, VT_VAN, VT_TAXI, VT_POLICE, VT_AMBULANCE, VT_FIRE, VT_TRUCK, VT_BUS, VT_COUNT };
+typedef struct { const char *name; uint8_t paint; float power, top, grip; } VType;
+extern const VType VTYPES[VT_COUNT];
+uint32_t car_paint_rgb(uint8_t paint);
+void car_model(uint8_t out[CAR_D][CAR_H][CAR_W], uint8_t paint, int type);
 int car_register(World *, int x, int z, uint8_t paint, int heading);
+int car_register_type(World *, int x, int z, uint8_t paint, int heading, int type);
 void car_place(World *, int car);                 /* поставить припаркованную в сетку мира */
 bool car_wake(World *, int car);                  /* из кубиков мира — в живую машину */
 void car_forces(World *, float dt);               /* подвеска, колёса, таран — каждый шаг физики */
@@ -225,6 +237,7 @@ bool drone_upside_down(const World *);
 int drone_tilt_deg(int index); /* угол камеры в градусах */
 int body_spawn(World *, const uint8_t *vox, int w, int h, int d, const float origin[3], const float q[4], int car);
 void body_reshape(World *, int body);
+void body_set_voxels(World *, int body, const uint8_t *vox); /* сменить кадр фигурки: размеры и центр масс те же */
 void body_move(World *, int body, const float pos[3], const float q[4]); /* поставить и обнулить скорость */
 void body_free(World *, int body);             /* форма изменилась: пересчитать массу и точки */
 int prune(World *);
@@ -235,6 +248,11 @@ void region_seal(World *, int r); /* посчитать предел нагру�
 #define CHUNK_X1 10
 #define CHUNK_Z0 (-3)
 #define CHUNK_Z1 6
+/* скоростная трасса идёт с запада на восток по ряду кусков HWY_CZ, сразу к югу от старого городка */
+#define HWY_CZ 3
+float hwy_lane_z(int dir, int lane); /* z середины полосы в мировых координатах: dir 0 — на восток (+x), 1 — на запад */
+void traffic_update(World *, const float focus[3], float dt);
+int traffic_count(const World *);
 void stream_begin(World *);               /* окно стоит в начале города, хранилище пусто */
 void stream_end(void);
 bool stream_shift(World *, int dcx, int dcz); /* сдвинуть окно на куски; сущностям нужно перевести координаты */

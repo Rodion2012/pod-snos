@@ -650,38 +650,104 @@ int uav_nearest(const World *w, const float from[3], float *dist, float *eta) {
 
 /* ---------- солдаты ПВО ---------- */
 #define BOT_W 5
-#define BOT_H 11
-#define BOT_D 6
+#define BOT_H 12
+#define BOT_D 8
 #define BOT_RANGE 170.0f
-/* фигурка солдата: нос (ствол) вперёд, по оси -z; ботинки, камуфляж, каска, лицо, винтовка у бедра */
-static void bot_model(uint8_t out[BOT_W * BOT_H * BOT_D]) {
-#define B(x, y, z) out[(x) + (y) * BOT_W + (z) * BOT_W * BOT_H]
+#define BOT_MAG 30
+#define BOT_CX 2.5f /* где у фигурки середина стопы в сетке */
+#define BOT_CZ 4.0f
+enum { GAIT_IDLE, GAIT_WALK, GAIT_RUN };
+static inline float wrap_pi(float a) {
+    while (a > 3.14159265f) a -= 6.2831853f;
+    while (a < -3.14159265f) a += 6.2831853f;
+    return a;
+}
+static inline int iround(float v) { return (int)(v >= 0 ? v + 0.5f : v - 0.5f); }
+
+/* поза одним числом: шаг 0..2, фаза шага 0..7, присед 0..2, прицел 0..4 (0 — оружие внизу), отдача, перезарядка, указывает рукой вверх */
+static uint32_t pose_key(int gait, int ph, int crouch, int aim, int recoil, int reload, int point) {
+    return (uint32_t)gait | (uint32_t)ph << 2 | (uint32_t)crouch << 5 | (uint32_t)aim << 7 | (uint32_t)recoil << 10 | (uint32_t)reload << 11 | (uint32_t)point << 12;
+}
+/* кадр анимации: фигурка из кубиков, лицом к -z; ноги шагают, руки качаются, винтовка поднимается к цели */
+static void bot_frame(uint8_t *out, uint32_t key) {
+    int gait = key & 3, ph = key >> 2 & 7, cr = key >> 5 & 3, aim = key >> 7 & 7, recoil = key >> 10 & 1, reload = key >> 11 & 1, point = key >> 12 & 1;
     memset(out, AIR, BOT_W * BOT_H * BOT_D);
-    for (int z = 2; z <= 3; z++) {
-        for (int x = 1; x <= 3; x += 2) {
-            B(x, 0, z) = BLACK;
-            for (int y = 1; y <= 3; y++) B(x, y, z) = GREEN;
+#define P(px, py, pz, m) do { int X_ = (px), Y_ = (py), Z_ = (pz); if (X_ >= 0 && X_ < BOT_W && Y_ >= 0 && Y_ < BOT_H && Z_ >= 0 && Z_ < BOT_D) out[X_ + Y_ * BOT_W + Z_ * BOT_W * BOT_H] = (m); } while (0)
+    int hip = 4 - cr, A = gait == GAIT_RUN ? 2 : gait == GAIT_WALK ? 1 : 0;
+    if (cr && A) A = 1;
+    float ang = (float)ph * 0.7853982f, s0 = sinf(ang), c0 = cosf(ang);
+    int lean = gait == GAIT_RUN && !aim && !cr ? 1 : 0;
+    for (int leg = 0; leg < 2; leg++) {
+        int x = leg ? 3 : 1;
+        float s = leg ? -s0 : s0, c = leg ? -c0 : c0;
+        int f = iround(s * (float)A), lift = A && c > 0.45f ? 1 : 0;
+        for (int z = 3; z <= 4; z++) {
+            for (int y = lift; y < hip; y++) {
+                int sh = iround((float)f * (float)(hip - y) / (float)hip);
+                P(x, y, z + sh, y == lift ? BLACK : GREEN);
+            }
+            if (cr) P(x, hip - 1, 2, GREEN); /* колено вперёд */
         }
-        for (int x = 1; x <= 3; x++) {
-            B(x, 4, z) = BLACK; /* ремень */
-            for (int y = 5; y <= 7; y++) B(x, y, z) = GREEN;
-            B(x, 8, z) = PLASTER_Y;
-            B(x, 9, z) = PLASTER_Y;
-            B(x, 10, z) = GREEN; /* каска */
-        }
-        for (int y = 5; y <= 7; y++) { B(0, y, z) = GREEN; B(4, y, z) = GREEN; }
     }
-    for (int x = 1; x <= 3; x++) B(x, 9, 3) = GREEN;
-    B(2, 6, 2) = METAL; /* бронежилет */
-    B(2, 7, 2) = METAL;
-    for (int z = 0; z <= 5; z++) B(4, 4, z) = BLACK; /* винтовка */
-    B(4, 5, 1) = GREEN; /* предплечье */
-    B(4, 5, 0) = GREEN;
-#undef B
+    for (int x = 1; x <= 3; x++)
+        for (int z = 3; z <= 4; z++) {
+            P(x, hip, z, BLACK); /* ремень */
+            for (int y = hip + 1; y <= hip + 3; y++) P(x, y, z - (y >= hip + 2 ? lean : 0), GREEN);
+        }
+    P(2, hip + 2, 2 - lean, METAL); /* бронежилет */
+    P(2, hip + 3, 2 - lean, METAL);
+    for (int x = 1; x <= 3; x++) { /* голова: лицо, тёмное стекло, каска с козырьком */
+        P(x, hip + 4, 3 - lean, PLASTER_Y);
+        P(x, hip + 4, 4 - lean, PLASTER_Y);
+        P(x, hip + 5, 3 - lean, BLACK);
+        P(x, hip + 5, 4 - lean, GREEN);
+        P(x, hip + 6, 3 - lean, GREEN);
+        P(x, hip + 6, 4 - lean, GREEN);
+        P(x, hip + 6, 2 - lean, GREEN);
+    }
+    /* правая рука держит оружие, левая — качается, поддерживает ствол или указывает вверх */
+    for (int y = hip + 1; y <= hip + 3; y++)
+        for (int z = 3; z <= 4; z++) P(4, y, z - (y >= hip + 2 ? lean : 0), GREEN);
+    if (point) {
+        P(0, hip + 3, 3, GREEN); P(0, hip + 3, 4, GREEN);
+        P(0, hip + 4, 3, GREEN); P(0, hip + 5, 3, GREEN); P(0, hip + 6, 2, GREEN); P(0, hip + 7, 2, PLASTER_Y);
+    } else {
+        int g = gait && !aim && !reload ? iround(-s0 * (float)(A >= 2 ? 2 : 1)) : 0;
+        for (int z = 3; z <= 4; z++) {
+            P(0, hip + 3, z - lean, GREEN);
+            P(0, hip + 2, z - lean + g / 2, GREEN);
+            P(0, hip + 1, z - lean + g, GREEN);
+        }
+        if (!aim && !reload) P(0, hip, 3 - lean + g, PLASTER_Y);
+    }
+    if (reload) { /* винтовка внизу перед грудью, рука тянется к магазину */
+        for (int z = 0; z <= 2; z++) P(3, hip + 1, z, BLACK);
+        bool out_mag = ph >= 2 && ph <= 4;
+        if (!out_mag) P(3, hip, 1, BLACK);
+        P(4, hip + 1, 2, GREEN);
+        P(1, hip + 1, 2, GREEN);
+        P(2, out_mag ? hip : hip + 1, 1, PLASTER_Y);
+    } else if (aim) { /* винтовка у плеча, ствол поднят к цели */
+        static const float R[4] = {0, 0.35f, 0.8f, 1.4f};
+        float r = R[(aim - 1) & 3];
+        int ry = hip + 3;
+        for (int zi = 2; zi >= 0; zi--) {
+            int rise = iround(r * (float)(3 - zi));
+            P(3, ry + rise, zi, recoil && zi == 0 ? YELLOW : BLACK);
+        }
+        P(4, ry, 2, GREEN);
+        P(1, hip + 2, 2, GREEN);
+        P(2, ry - 1, 1, PLASTER_Y);
+    } else { /* оружие внизу: ствол вперёд, приклад сзади */
+        for (int z = 0; z <= 6; z++) P(4, hip, z, z == 0 && recoil ? YELLOW : BLACK);
+        P(4, hip + 1, 2, GREEN);
+        P(4, hip + 1, 1, GREEN);
+    }
+#undef P
 }
 
 static bool bot_spot_free(const World *w, int x, int z) {
-    for (int dz = -3; dz <= 2; dz++)
+    for (int dz = -4; dz <= 3; dz++)
         for (int dx = -2; dx <= 2; dx++) {
             if (!inside(x + dx, GROUND, z + dz) || get_voxel(w, x + dx, GROUND - 1, z + dz) == AIR) return false;
             for (int y = GROUND; y < GROUND + BOT_H; y += 2)
@@ -690,16 +756,18 @@ static bool bot_spot_free(const World *w, int x, int z) {
     return true;
 }
 
+/* поставить тело: ноги на земле, центр масс пересчитан в мир с учётом поворота */
 static void bot_pose(World *w, Bot *b, float bob) {
     Body *bd = &w->body[b->body];
-    float a = b->yaw + 3.14159265f, q[4] = {0, sinf(a * 0.5f), 0, cosf(a * 0.5f)};
-    float p[3] = {b->pos[0], b->pos[1] + bd->com[1] + bob, b->pos[2]};
+    float a = b->yaw + 3.14159265f, c = cosf(a), s = sinf(a), q[4] = {0, sinf(a * 0.5f), 0, cosf(a * 0.5f)};
+    float lx = bd->com[0] - BOT_CX, lz = bd->com[2] - BOT_CZ;
+    float p[3] = {b->pos[0] + lx * c + lz * s, b->pos[1] + bd->com[1] + bob, b->pos[2] - lx * s + lz * c};
     body_move(w, b->body, p, q);
 }
 
 void bots_spawn(World *w, const int spots[][2], int n) {
     static uint8_t vox[BOT_W * BOT_H * BOT_D];
-    bot_model(vox);
+    bot_frame(vox, pose_key(GAIT_IDLE, 0, 0, 0, 0, 0, 0));
     for (int i = 0; i < n; i++) {
         Bot *b = 0;
         for (int k = 0; k < MAX_BOTS; k++)
@@ -711,7 +779,7 @@ void bots_spawn(World *w, const int spots[][2], int n) {
                 for (int dx = -r; dx <= r; dx++)
                     if ((dx == -r || dx == r || dz == -r || dz == r) && bot_spot_free(w, spots[i][0] + dx, spots[i][1] + dz)) { fx = spots[i][0] + dx; fz = spots[i][1] + dz; break; }
         if (fx < 0) continue;
-        float q[4] = {0, 0, 0, 1}, origin[3] = {(float)fx - 2.5f, (float)GROUND, (float)fz - 3.0f};
+        float q[4] = {0, 0, 0, 1}, origin[3] = {(float)fx - BOT_CX, (float)GROUND, (float)fz - BOT_CZ};
         int bi = body_spawn(w, vox, BOT_W, BOT_H, BOT_D, origin, q, 0);
         if (bi < 0) continue;
         w->body[bi].bot = true;
@@ -728,7 +796,14 @@ void bots_spawn(World *w, const int spots[][2], int n) {
         b->dir[1] = i & 1 ? 0.0f : 1.0f;
         if (i & 2) { b->dir[0] = -b->dir[0]; b->dir[1] = -b->dir[1]; }
         b->yaw = atan2f(b->dir[0], b->dir[1]);
-        b->walk = (float)i * 1.7f;
+        b->skill = 0.7f + 0.3f * rng_f(w);
+        b->ammo = BOT_MAG;
+        b->rest = 0.5f + 3.0f * rng_f(w);
+        b->phase = rng_f(w);
+        b->leash = 13;
+        b->go[0] = b->pos[0];
+        b->go[1] = b->pos[2];
+        b->pose = 0xFFFFFFFFu;
         bot_pose(w, b, 0);
     }
 }
@@ -763,8 +838,12 @@ void bot_blast(World *w, const float c[3], float r) {
     for (int i = 0; i < MAX_BOTS; i++) {
         Bot *b = &w->bot[i];
         if (!b->on) continue;
-        float dx = b->pos[0] - c[0], dy = b->pos[1] + 5 - c[1], dz = b->pos[2] - c[2];
-        if (sqrtf(dx * dx + dy * dy + dz * dz) < r * 1.3f + 2.5f) bot_die(w, b, c);
+        float dx = b->pos[0] - c[0], dy = b->pos[1] + 5 - c[1], dz = b->pos[2] - c[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d < r * 1.3f + 2.5f) bot_die(w, b, c);
+        else if (d < r * 3.0f + 8) { /* уцелел, но пригнулся: ждёт, пока уляжется */
+            if (b->scare < 1.6f) b->scare = 1.6f;
+            w->alarm = w->alarm > 6 ? w->alarm : 6;
+        }
     }
 }
 
@@ -810,13 +889,97 @@ static bool bot_sees(const World *w, const float from[3], const float to[3]) {
     return !h.ok;
 }
 
+/* идём к точке, обходя препятствия; true, если сдвинулись. Поворачиваемся по ходу, пока не станем лицом к пути */
+static bool bot_go(World *w, Bot *b, float gx, float gz, float speed, float dt) {
+    float dx = gx - b->pos[0], dz = gz - b->pos[2], d = sqrtf(dx * dx + dz * dz);
+    if (d < 0.7f) return false;
+    float want = atan2f(dx, dz), step = d_min(speed * dt, d);
+    static const float OFF[7] = {0, 0.45f, -0.45f, 0.9f, -0.9f, 1.4f, -1.4f};
+    for (int k = 0; k < 7; k++) {
+        float a = want + OFF[k], nx = b->pos[0] + sinf(a) * step, nz = b->pos[2] + cosf(a) * step;
+        if (!bot_spot_free(w, (int)floorf(nx + sinf(a) * 1.5f), (int)floorf(nz + cosf(a) * 1.5f))) continue;
+        float turn = wrap_pi(a - b->yaw), rate = (speed > 6 ? 11.0f : 7.0f) * dt;
+        b->yaw += turn > rate ? rate : turn < -rate ? -rate : turn;
+        if (fabsf(turn) < 0.9f) { b->pos[0] = nx; b->pos[2] = nz; return true; }
+        return false;
+    }
+    return false;
+}
+static void bot_turn(Bot *b, float want, float rate, float dt) {
+    float turn = wrap_pi(want - b->yaw), step = rate * dt;
+    b->yaw += turn > step ? step : turn < -step ? -step : turn;
+}
+/* укрытие от взрыва: место подальше, лучше с препятствием между нами и точкой удара */
+static bool bot_cover_spot(const World *w, const Bot *b, const float from[3], float out[2]) {
+    float best = -1e9f;
+    bool ok = false;
+    for (int k = 0; k < 12; k++) {
+        float a = b->yaw + (float)k * 0.5236f, r = 14.0f + (float)(k % 3) * 6.0f, x = b->pos[0] + sinf(a) * r, z = b->pos[2] + cosf(a) * r;
+        if (!bot_spot_free(w, (int)x, (int)z)) continue;
+        float eye[3] = {x, GROUND + 4.0f, z}, dx = x - from[0], dz = z - from[2], sc = sqrtf(dx * dx + dz * dz) - r * 0.4f;
+        if (!bot_sees(w, eye, from)) sc += 25;
+        if (sc > best) { best = sc; out[0] = x; out[1] = z; ok = true; }
+    }
+    return ok;
+}
+/* позиция для стрельбы: открытое небо над головой и не рядом с другими */
+static void bot_pick_post(World *w, Bot *b) {
+    float best = -1e9f;
+    b->go[0] = b->pos[0];
+    b->go[1] = b->pos[2];
+    for (int k = 0; k < 10; k++) {
+        float a = (float)k * 0.6283f + 0.3f * rng_f(w), r = 4.0f + 12.0f * rng_f(w), x = b->home[0] + sinf(a) * r, z = b->home[2] + cosf(a) * r;
+        if (!bot_spot_free(w, (int)x, (int)z)) continue;
+        float sky = 0;
+        for (int q = 0; q < 6; q++) {
+            float ya = (float)q * 1.0472f, dir[3] = {sinf(ya) * 0.5f, 0.87f, cosf(ya) * 0.5f}, o[3] = {x, GROUND + 8.0f, z};
+            Hit h = cast_ray(w, 0, o, dir, 60, true);
+            sky += h.ok ? 0.0f : 1.0f;
+        }
+        float crowd = 0;
+        for (int j = 0; j < MAX_BOTS; j++) {
+            const Bot *o = &w->bot[j];
+            if (!o->on || o == b) continue;
+            float dx = o->go[0] - x, dz = o->go[1] - z, d = sqrtf(dx * dx + dz * dz);
+            if (d < 9) crowd += 9 - d;
+        }
+        float sc = sky * 3 - crowd - r * 0.15f;
+        if (sc > best) { best = sc; b->go[0] = x; b->go[1] = z; }
+    }
+}
+
 void bots_update(World *w, float dt) {
     Drone *dr = &w->drone;
+    struct { bool on; float pos[3], vel[3], eta; } th[MAX_UAV + 1];
+    memset(th, 0, sizeof th);
+    int focus[MAX_UAV + 1] = {0};
+    for (int k = 0; k < MAX_UAV; k++) {
+        const Uav *u = &w->uav[k];
+        if (!u->on) continue;
+        th[k].on = true;
+        memcpy(th[k].pos, u->pos, 12);
+        for (int a = 0; a < 3; a++) th[k].vel[a] = u->dir[a] * UAV_SPEED;
+        float rem = 0;
+        for (int a = 0; a < 3; a++) rem += (u->target[a] - u->pos[a]) * (u->target[a] - u->pos[a]);
+        th[k].eta = sqrtf(rem) / UAV_SPEED;
+        if (w->alarm < 4) w->alarm = 4;
+        memcpy(w->threat, u->pos, 12);
+    }
+    Body *dbody = dr->on && dr->armed ? body_of(w) : 0;
+    if (dbody) {
+        th[MAX_UAV].on = true;
+        memcpy(th[MAX_UAV].pos, dbody->pos, 12);
+        memcpy(th[MAX_UAV].vel, dbody->vel, 12);
+        th[MAX_UAV].eta = 99;
+    }
+    for (int i = 0; i < MAX_BOTS; i++)
+        if (w->bot[i].on && w->bot[i].state == BS_ENGAGE && w->bot[i].target >= 0 && w->bot[i].target <= MAX_UAV) focus[w->bot[i].target]++;
+    if (w->alarm > 0) w->alarm -= dt;
     for (int i = 0; i < MAX_BOTS; i++) {
         Bot *b = &w->bot[i];
         if (!b->on) continue;
         if (b->body < 0 || b->body >= MAX_BODIES || !w->body[b->body].used || !w->body[b->body].bot) { b->on = false; continue; }
-        float eye[3] = {b->pos[0], b->pos[1] + 9, b->pos[2]};
+        float eye[3] = {b->pos[0], b->pos[1] + 9 - (b->crouched ? 3.0f : 0.0f), b->pos[2]};
         /* опора: пол пропал под ногами — падаем и пропадаем */
         if (get_voxel(w, (int)b->pos[0], GROUND - 1, (int)b->pos[2]) == AIR) {
             b->pos[1] -= 30 * dt;
@@ -824,57 +987,115 @@ void bots_update(World *w, float dt) {
             bot_pose(w, b, 0);
             continue;
         }
-        b->seen -= dt;
-        if (b->seen <= 0) { /* выбор цели — не каждый кадр */
-            b->seen = 0.12f;
-            b->target = -1;
-            float best = 1e9f;
+        b->scare -= dt;
+        b->recoil -= dt;
+        b->point -= dt;
+        if (b->reload > 0) {
+            b->reload -= dt;
+            if (b->reload <= 0) b->ammo = BOT_MAG;
+        }
+        /* угроза падает рядом: бежим прочь, пока есть время */
+        if (b->state != BS_COVER)
             for (int k = 0; k < MAX_UAV; k++) {
+                if (!th[k].on || th[k].eta > 3.4f || th[k].eta < 0.25f) continue;
                 const Uav *u = &w->uav[k];
-                if (!u->on) continue;
-                float d = sqrtf((u->pos[0] - eye[0]) * (u->pos[0] - eye[0]) + (u->pos[1] - eye[1]) * (u->pos[1] - eye[1]) + (u->pos[2] - eye[2]) * (u->pos[2] - eye[2]));
-                if (d < BOT_RANGE && d < best && bot_sees(w, eye, u->pos)) { best = d; b->target = k; }
+                float dx = u->target[0] - b->pos[0], dy = u->target[1] - b->pos[1], dz = u->target[2] - b->pos[2];
+                if (sqrtf(dx * dx + dy * dy + dz * dz) < 24 && bot_cover_spot(w, b, u->target, b->go)) {
+                    b->state = BS_COVER;
+                    b->scare = th[k].eta + 2.0f;
+                    break;
+                }
             }
-            Body *db = dr->on && dr->armed ? body_of(w) : 0;
-            if (db) {
-                float d = sqrtf((db->pos[0] - eye[0]) * (db->pos[0] - eye[0]) + (db->pos[1] - eye[1]) * (db->pos[1] - eye[1]) + (db->pos[2] - eye[2]) * (db->pos[2] - eye[2]));
-                if (d < 120 && d < best && bot_sees(w, eye, db->pos)) { best = d; b->target = MAX_UAV; }
+        /* глазами: выбор цели не каждый кадр */
+        b->seen -= dt;
+        if (b->seen <= 0 && b->state != BS_COVER) {
+            b->seen = 0.12f;
+            int best_k = -1;
+            float best = -1;
+            for (int k = 0; k <= MAX_UAV; k++) {
+                if (!th[k].on) continue;
+                float d = sqrtf((th[k].pos[0] - eye[0]) * (th[k].pos[0] - eye[0]) + (th[k].pos[1] - eye[1]) * (th[k].pos[1] - eye[1]) + (th[k].pos[2] - eye[2]) * (th[k].pos[2] - eye[2]));
+                float lim = k == MAX_UAV ? 120.0f : BOT_RANGE;
+                if (d > lim || !bot_sees(w, eye, th[k].pos)) continue;
+                float sc = 1.0f / (1.0f + d / 60.0f) + (k < MAX_UAV ? 1.5f / (0.6f + th[k].eta) : 0) + 0.35f * (float)(focus[k] - (b->target == k && b->state == BS_ENGAGE ? 1 : 0)) + (b->target == k ? 0.25f : 0);
+                if (sc > best) { best = sc; best_k = k; }
+            }
+            if (best_k >= 0) {
+                if (b->target != best_k) b->track = 0;
+                b->target = best_k;
+                b->lost = 0;
+                b->state = BS_ENGAGE;
+                if (w->alarm < 10) w->alarm = 10;
+                memcpy(w->threat, th[best_k].pos, 12);
+                if (b->point <= 0 && rng_f(w) < 0.1f) b->point = 1.0f;
+            } else {
+                b->target = -1;
+                b->lost += 0.12f;
+                if (b->state == BS_ENGAGE && b->lost > 2.5f) b->state = w->alarm > 0 ? BS_POST : BS_PATROL;
             }
         }
-        if (b->target >= 0) {
-            const float *tp = b->target == MAX_UAV ? (dr->on ? w->body[dr->body].pos : eye) : w->uav[b->target].pos;
-            if (b->target < MAX_UAV && !w->uav[b->target].on) { b->target = -1; continue; }
-            float dx = tp[0] - eye[0], dy = tp[1] - eye[1], dz = tp[2] - eye[2], dist = sqrtf(dx * dx + dy * dy + dz * dz);
-            float want = atan2f(dx, dz), turn = want - b->yaw;
-            while (turn > 3.14159265f) turn -= 6.2831853f;
-            while (turn < -3.14159265f) turn += 6.2831853f;
-            float step = 7.0f * dt;
-            b->yaw += turn > step ? step : turn < -step ? -step : turn;
-            bot_pose(w, b, 0);
+        if (b->state == BS_COVER && b->scare <= 0) b->state = w->alarm > 0 ? BS_POST : BS_PATROL;
+        if (b->state == BS_PATROL && w->alarm > 0) { b->state = BS_POST; bot_pick_post(w, b); }
+        if (b->state == BS_POST && w->alarm <= 0) b->state = BS_PATROL;
+        b->leash = b->state == BS_PATROL ? 13.0f : 38.0f;
+        bool moving = false, run = false, shoot = false;
+        int aim = 0;
+        if (b->state == BS_COVER) { /* прячемся: бежим, потом приседаем */
+            run = true;
+            moving = bot_go(w, b, b->go[0], b->go[1], 10.5f, dt);
+            if (!moving) run = false;
+            b->crouched = !moving;
+        } else if (b->state == BS_ENGAGE && b->target >= 0) {
+            const float *tp = th[b->target].pos;
+            if (!th[b->target].on) { b->target = -1; goto done; }
+            float dx = tp[0] - eye[0], dy = tp[1] - eye[1], dz = tp[2] - eye[2], dist = sqrtf(dx * dx + dy * dy + dz * dz), hd = sqrtf(dx * dx + dz * dz);
+            bool uav = b->target < MAX_UAV;
+            float lim = uav ? BOT_RANGE : 120.0f;
+            /* далеко — подтягиваемся, близко и стоим — садимся на колено для устойчивости */
+            if (dist > lim * 0.8f && fabsf(b->pos[0] - b->home[0]) < b->leash && fabsf(b->pos[2] - b->home[2]) < b->leash) {
+                run = true;
+                moving = bot_go(w, b, tp[0], tp[2], 9.0f, dt);
+            }
+            b->crouched = !moving && dist > 60 && b->scare <= 0;
+            float want = atan2f(dx, dz);
+            if (!moving) bot_turn(b, want, 7.0f * b->skill + 1.5f, dt);
+            float el = atan2f(dy, hd + 0.01f);
+            aim = el < 0.18f ? 1 : el < 0.55f ? 2 : el < 0.95f ? 3 : 4;
+            float turn = fabsf(wrap_pi(want - b->yaw));
+            if (b->reload <= 0 && b->ammo <= 0) b->reload = 1.9f / b->skill; /* магазин пуст: перезаряжаем под огнём */
+            b->track += dt / 1.6f;
+            if (b->track > 1) b->track = 1;
             b->fire_wait -= dt;
-            if (b->fire_wait <= 0 && (turn < 0.4f && turn > -0.4f)) {
+            if (b->reload <= 0 && b->fire_wait <= 0 && turn < 0.4f && !moving) {
+                shoot = true;
                 if (b->burst <= 0) { /* новая очередь: слышно издалека */
-                    b->burst = 3;
+                    b->burst = b->skill > 0.9f ? 4 : 3;
                     float mz[3] = {eye[0], eye[1] - 2, eye[2]};
                     emit(w, EV_SHOT, mz, 0.9f, 0);
                     w->bots_shots++;
                 }
                 b->burst -= 1;
-                b->fire_wait = b->burst > 0 ? 0.12f : 0.55f;
-                float aim[3], muzzle[3] = {eye[0] + dx / dist * 3, eye[1] - 3 + dy / dist * 3, eye[2] + dz / dist * 3};
-                float lead = b->target < MAX_UAV ? 0.18f : 0.1f;
-                const float *vel = b->target < MAX_UAV ? w->uav[b->target].dir : w->body[dr->body].vel;
-                float sp = b->target < MAX_UAV ? UAV_SPEED : 1.0f;
-                for (int k = 0; k < 3; k++) aim[k] = tp[k] + vel[k] * sp * lead;
-                tracer(w, muzzle, aim);
+                b->ammo -= 1;
+                b->recoil = 0.07f;
+                b->fire_wait = b->burst > 0 ? 0.11f : 0.45f + 0.3f * (1 - b->skill);
+                float aimp[3], muzzle[3] = {eye[0] + dx / dist * 3, eye[1] - 3 + dy / dist * 3, eye[2] + dz / dist * 3};
+                float lead = uav ? 0.18f : 0.1f, sp = uav ? 1.0f : 1.0f;
+                for (int k = 0; k < 3; k++) aimp[k] = tp[k] + th[b->target].vel[k] * sp * lead;
+                tracer(w, muzzle, aimp);
+                /* поперечная скорость цели трудно вести; опыт слежения и устойчивая стойка помогают */
+                float vx = th[b->target].vel[0], vy = th[b->target].vel[1], vz = th[b->target].vel[2], ux = dx / dist, uy = dy / dist, uz = dz / dist;
+                float along = vx * ux + vy * uy + vz * uz, cx = vx - along * ux, cy = vy - along * uy, cz = vz - along * uz;
+                float cross_rate = sqrtf(cx * cx + cy * cy + cz * cz) / (dist + 8.0f);
+                float stance = b->crouched ? 1.25f : 1.0f;
                 float p;
-                if (b->target < MAX_UAV) p = 0.02f + 0.1f * (1 - dist / BOT_RANGE);
+                if (uav) p = (0.02f + 0.1f * (1 - dist / BOT_RANGE)) * b->skill * (0.8f + 0.5f * b->track) * stance;
                 else {
-                    float speed = sqrtf(dot(w->body[dr->body].vel, w->body[dr->body].vel));
-                    p = (0.02f + 0.07f * (1 - dist / 120)) / (1 + speed * 0.05f);
+                    float speed = sqrtf(vx * vx + vy * vy + vz * vz);
+                    p = 1.6f * (0.02f + 0.07f * (1 - dist / 120)) / (1 + speed * 0.05f) * b->skill * (0.8f + 0.4f * b->track) * stance;
                 }
+                (void)cross_rate;
                 if (rng_f(w) < p) {
-                    if (b->target < MAX_UAV) uav_hit(w, b->target);
+                    if (uav) uav_hit(w, b->target);
                     else if (dr->on) {
                         dr->hp -= 6;
                         puff(w, w->body[dr->body].pos, 0.8f, 0.3f, true);
@@ -882,28 +1103,68 @@ void bots_update(World *w, float dt) {
                     }
                 }
             }
-            continue;
+        } else if (b->state == BS_POST) { /* тревога: занять позицию и смотреть в сторону угрозы */
+            if (b->reload <= 0 && b->ammo < BOT_MAG / 2) b->reload = 1.9f / b->skill;
+            float gx = b->go[0], gz = b->go[1];
+            if (fabsf(gx - b->pos[0]) + fabsf(gz - b->pos[2]) > 1.5f) {
+                run = true;
+                moving = bot_go(w, b, gx, gz, 9.0f, dt);
+                if (!moving) { b->walk += dt; if (b->walk > 1.5f) { b->walk = 0; bot_pick_post(w, b); } }
+            }
+            if (!moving) {
+                float want = atan2f(w->threat[0] - b->pos[0], w->threat[2] - b->pos[2]);
+                b->look += dt;
+                bot_turn(b, want + 0.5f * sinf(b->look * 0.9f + (float)i), 4.0f, dt);
+                aim = 0;
+            }
+            b->crouched = false;
+        } else { /* спокойный обход: от точки к точке с остановками */
+            b->crouched = false;
+            if (b->ammo < BOT_MAG && b->reload <= 0 && b->rest > 0.2f) b->reload = 1.9f / b->skill;
+            if (b->rest > 0) {
+                b->rest -= dt;
+                b->look += dt;
+                bot_turn(b, atan2f(b->dir[0], b->dir[1]) + 0.9f * sinf(b->look * 0.6f + (float)i * 2.0f), 2.0f, dt);
+                if (b->rest <= 0) b->walk = 0;
+            } else {
+                moving = bot_go(w, b, b->go[0], b->go[1], 4.2f, dt);
+                b->walk += moving ? 0.0f : dt;
+                if (!moving && b->walk > 0.4f) b->rest = -1;
+                if (fabsf(b->go[0] - b->pos[0]) + fabsf(b->go[1] - b->pos[2]) < 1.5f || b->rest < 0) {
+                    b->rest = 1.5f + 4.0f * rng_f(w);
+                    if (rng_f(w) < 0.25f) b->point = 0.9f;
+                    for (int tries = 0; tries < 8; tries++) { /* следующая точка в пределах поста */
+                        float tx = b->home[0] + (rng_f(w) * 2 - 1) * 12, tz = b->home[2] + (rng_f(w) * 2 - 1) * 12;
+                        if (bot_spot_free(w, (int)tx, (int)tz)) { b->go[0] = tx; b->go[1] = tz; break; }
+                    }
+                    b->dir[0] = b->go[0] - b->pos[0];
+                    b->dir[1] = b->go[1] - b->pos[2];
+                    float dl = sqrtf(b->dir[0] * b->dir[0] + b->dir[1] * b->dir[1]);
+                    if (dl > 0.1f) { b->dir[0] /= dl; b->dir[1] /= dl; } else { b->dir[0] = 0; b->dir[1] = 1; }
+                }
+            }
         }
-        b->burst = 0;
-        b->fire_wait = 0;
-        /* не заметил никого: неспешный обход по тротуару */
-        b->walk += dt;
-        float nx = b->pos[0] + b->dir[0] * 4.0f * dt, nz = b->pos[2] + b->dir[1] * 4.0f * dt;
-        float ax = b->pos[0] + b->dir[0] * 3.5f, az = b->pos[2] + b->dir[1] * 3.5f;
-        bool blocked = fabsf(nx - b->home[0]) > 14 || fabsf(nz - b->home[2]) > 14 || !bot_spot_free(w, (int)ax, (int)az);
-        if (blocked) {
-            b->dir[0] = -b->dir[0];
-            b->dir[1] = -b->dir[1];
-        } else {
-            b->pos[0] = nx;
-            b->pos[2] = nz;
+    done:;
+        /* шаг: фаза растёт со скоростью, чтобы ноги не скользили по земле */
+        int gait = !moving ? GAIT_IDLE : run ? GAIT_RUN : GAIT_WALK;
+        float cycle = gait == GAIT_RUN ? 7.0f : 5.0f, speed_now = gait == GAIT_RUN ? 9.5f : 4.2f;
+        int before = (int)(b->phase * 8) & 7;
+        if (moving) b->phase += speed_now * dt / cycle;
+        b->phase -= floorf(b->phase);
+        int ph = (int)(b->phase * 8) & 7;
+        if (moving && ph != before && (ph == 0 || ph == 4)) emit(w, EV_FOOT, b->pos, 0.3f, 0);
+        int crouch = b->crouched ? 2 : (b->scare > 0 && !moving ? 1 : 0);
+        if (b->state == BS_COVER && moving) crouch = 0;
+        int reload = b->reload > 0 && !shoot ? 1 : 0;
+        uint32_t key = pose_key(gait, ph, crouch, reload ? 0 : aim, b->recoil > 0 && aim ? 1 : 0, reload, b->point > 0 && !aim && !reload ? 1 : 0);
+        if (key != b->pose) {
+            static uint8_t frame[BOT_W * BOT_H * BOT_D];
+            bot_frame(frame, key);
+            body_set_voxels(w, b->body, frame);
+            b->pose = key;
         }
-        float want = atan2f(b->dir[0], b->dir[1]), turn = want - b->yaw;
-        while (turn > 3.14159265f) turn -= 6.2831853f;
-        while (turn < -3.14159265f) turn += 6.2831853f;
-        float step = 4.0f * dt;
-        b->yaw += turn > step ? step : turn < -step ? -step : turn;
-        bot_pose(w, b, 0.25f * fabsf(sinf(b->walk * 7)));
+        float bob = gait == GAIT_RUN ? 0.3f * fabsf(sinf(b->phase * 6.2831853f * 2)) : gait == GAIT_WALK ? 0.15f * fabsf(sinf(b->phase * 6.2831853f * 2)) : 0;
+        bot_pose(w, b, bob);
     }
 }
 

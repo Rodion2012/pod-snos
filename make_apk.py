@@ -17,8 +17,9 @@ class Hex(int): pass
 
 def act(name): return ("action" if name.endswith("MAIN") else "category", {}, {"name": name}, [])
 
-MANIFEST = ("manifest", {"package": "ru.podsnos.game"}, {"versionCode": 15, "versionName": "0.15"}, [
+MANIFEST = ("manifest", {"package": "ru.podsnos.game"}, {"versionCode": 16, "versionName": "0.16"}, [
     ("uses-sdk", {}, {"minSdkVersion": 24, "targetSdkVersion": 34}, []),
+    ("uses-permission", {}, {"name": "android.permission.INTERNET"}, []),
     ("application", {}, {"label": "Под снос", "hasCode": False, "isGame": True, "extractNativeLibs": True}, [
         ("activity", {}, {"name": "android.app.NativeActivity", "exported": True,
                           "theme": Ref(0x01030007),           # Theme.NoTitleBar.Fullscreen

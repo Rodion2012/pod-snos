@@ -18,8 +18,35 @@ static inline void cross(const float *a, const float *b, float *o) {
     o[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-void car_model(uint8_t m[CAR_D][CAR_H][CAR_W], uint8_t paint) {
-    memset(m, AIR, CAR_D * CAR_H * CAR_W);
+/* виды машин: все помещаются в одну сетку 7×7×15 с теми же местами колёс, поэтому физика у них общая, а характер разный */
+const VType VTYPES[VT_COUNT] = {
+    /* имя,           краска, мощность, скорость, сцепление */
+    {"СЕДАН",         BLUE,   1.00f, 52, 1.00f},
+    {"СПОРТКАР",      RED,    1.40f, 72, 1.20f},
+    {"ВНЕДОРОЖНИК",   GREEN,  1.15f, 46, 1.25f},
+    {"ПИКАП",         YELLOW, 1.05f, 50, 1.05f},
+    {"ФУРГОН",        WHITE,  0.85f, 44, 0.95f},
+    {"ТАКСИ",         YELLOW, 1.05f, 54, 1.00f},
+    {"ПОЛИЦИЯ",       WHITE,  1.30f, 64, 1.10f},
+    {"СКОРАЯ",        WHITE,  0.95f, 50, 1.00f},
+    {"ПОЖАРНАЯ",      RED,    0.80f, 40, 0.95f},
+    {"ГРУЗОВИК",      BLUE,   0.75f, 40, 0.95f},
+    {"МАРШРУТКА",     YELLOW, 0.80f, 42, 0.95f},
+};
+
+/* цвет краски для значка в меню */
+uint32_t car_paint_rgb(uint8_t m) {
+    switch (m) {
+    case RED: return 0xD8402F;
+    case BLUE: return 0x2F6FD0;
+    case GREEN: return 0x3E9A52;
+    case YELLOW: return 0xE8B823;
+    case WHITE: return 0xE8ECF1;
+    default: return 0xB0B8C4;
+    }
+}
+
+static void wheels_and_axles(uint8_t m[CAR_D][CAR_H][CAR_W]) {
 #define C(a0, y0, b0, a1, y1, b1, mat) \
     for (int b = b0; b <= b1; b++) for (int y = y0; y <= y1; y++) for (int a = a0; a <= a1; a++) m[b][y][a] = mat
     for (int w = 1; w <= 11; w += 10) {
@@ -27,21 +54,132 @@ void car_model(uint8_t m[CAR_D][CAR_H][CAR_W], uint8_t paint) {
         C(6, 0, w, 6, 1, w + 2, BLACK);
         C(1, 1, w + 1, 5, 1, w + 1, METAL);
     }
-    C(0, 2, 0, 6, 3, 14, paint);
-    C(0, 4, 4, 6, 5, 11, GLASS);
-    C(1, 4, 5, 5, 5, 10, AIR);
-    C(0, 4, 4, 0, 5, 4, paint);
-    C(6, 4, 4, 6, 5, 4, paint);
-    C(0, 4, 11, 0, 5, 11, paint);
-    C(6, 4, 11, 6, 5, 11, paint);
-    C(0, 6, 4, 6, 6, 11, paint);
-    C(1, 3, 0, 1, 3, 0, LAMPGLASS);
-    C(5, 3, 0, 5, 3, 0, LAMPGLASS);
-    C(1, 3, 14, 1, 3, 14, RED);
-    C(5, 3, 14, 5, 3, 14, RED);
-    C(2, 2, 0, 4, 2, 0, BLACK);
-    C(2, 4, 8, 2, 4, 8, DARKWOOD); /* кресла */
-    C(4, 4, 8, 4, 4, 8, DARKWOOD);
+#undef C
+}
+
+void car_model(uint8_t m[CAR_D][CAR_H][CAR_W], uint8_t paint, int type) {
+    memset(m, AIR, CAR_D * CAR_H * CAR_W);
+    wheels_and_axles(m);
+#define C(a0, y0, b0, a1, y1, b1, mat) \
+    for (int b = b0; b <= b1; b++) for (int y = y0; y <= y1; y++) for (int a = a0; a <= a1; a++) m[b][y][a] = mat
+    switch (type) {
+    case VT_SPORT: /* низкий клин, длинный капот, антикрыло */
+        C(0, 2, 0, 6, 2, 14, paint);
+        C(0, 3, 2, 6, 3, 13, paint);
+        C(1, 4, 5, 5, 4, 10, GLASS);
+        C(1, 5, 6, 5, 5, 9, paint);
+        C(0, 4, 5, 0, 4, 10, paint); C(6, 4, 5, 6, 4, 10, paint);
+        C(3, 3, 2, 3, 3, 4, WHITE); /* полоса на капоте */
+        C(0, 4, 13, 0, 5, 13, BLACK); C(6, 4, 13, 6, 5, 13, BLACK);
+        C(0, 5, 13, 6, 5, 14, BLACK);
+        C(1, 2, 0, 1, 2, 0, LAMPGLASS); C(5, 2, 0, 5, 2, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        C(2, 4, 7, 2, 4, 7, DARKWOOD); C(4, 4, 7, 4, 4, 7, DARKWOOD);
+        break;
+    case VT_JEEP: /* высокий кузов, запаска сзади, кенгурятник */
+        C(0, 2, 0, 6, 4, 14, paint);
+        C(0, 5, 3, 6, 5, 11, GLASS);
+        C(1, 5, 4, 5, 5, 10, AIR);
+        C(0, 5, 3, 0, 5, 3, paint); C(6, 5, 3, 6, 5, 3, paint); C(0, 5, 11, 0, 5, 11, paint); C(6, 5, 11, 6, 5, 11, paint);
+        C(0, 6, 3, 6, 6, 11, paint);
+        C(0, 2, 0, 6, 2, 0, METAL); C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(2, 3, 14, 4, 5, 14, BLACK); C(0, 3, 14, 0, 3, 14, RED); C(6, 3, 14, 6, 3, 14, RED);
+        C(1, 6, 5, 1, 6, 10, METAL); C(5, 6, 5, 5, 6, 10, METAL); /* багажник */
+        C(2, 5, 7, 2, 5, 7, DARKWOOD); C(4, 5, 7, 4, 5, 7, DARKWOOD);
+        break;
+    case VT_PICKUP: /* кабина впереди, открытый кузов с ящиками */
+        C(0, 2, 0, 6, 3, 7, paint);
+        C(0, 4, 2, 6, 5, 7, GLASS);
+        C(1, 4, 3, 5, 5, 6, AIR);
+        C(0, 4, 2, 0, 5, 2, paint); C(6, 4, 2, 6, 5, 2, paint); C(0, 4, 7, 6, 5, 7, paint);
+        C(0, 6, 2, 6, 6, 7, paint);
+        C(0, 2, 8, 6, 2, 14, paint);
+        C(0, 3, 8, 0, 4, 14, paint); C(6, 3, 8, 6, 4, 14, paint); C(0, 3, 14, 6, 4, 14, paint);
+        C(1, 3, 9, 3, 4, 11, GOODS); C(4, 3, 12, 5, 3, 13, GOODS);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        C(2, 4, 4, 2, 4, 4, DARKWOOD); C(4, 4, 4, 4, 4, 4, DARKWOOD);
+        break;
+    case VT_VAN: case VT_AMBULANCE: /* кабина и высокий кузов-фургон */
+        C(0, 2, 0, 6, 3, 14, paint);
+        C(0, 4, 2, 6, 5, 4, GLASS);
+        C(1, 4, 3, 5, 5, 4, AIR);
+        C(0, 4, 2, 0, 5, 2, paint); C(6, 4, 2, 6, 5, 2, paint);
+        C(0, 4, 5, 6, 6, 14, paint);
+        C(0, 6, 2, 6, 6, 4, paint);
+        C(0, 5, 6, 0, 5, 7, GLASS); C(6, 5, 6, 6, 5, 7, GLASS);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        C(3, 4, 14, 3, 5, 14, BLACK); /* створки сзади */
+        C(2, 4, 3, 2, 4, 3, DARKWOOD); C(4, 4, 3, 4, 4, 3, DARKWOOD);
+        if (type == VT_AMBULANCE) {
+            C(0, 3, 6, 0, 3, 14, RED); C(6, 3, 6, 6, 3, 14, RED); /* полоса */
+            C(0, 5, 10, 0, 5, 12, RED); C(0, 4, 11, 0, 6, 11, RED); /* крест */
+            C(6, 5, 10, 6, 5, 12, RED); C(6, 4, 11, 6, 6, 11, RED);
+            C(1, 6, 3, 2, 6, 3, RED); C(4, 6, 3, 5, 6, 3, BLUE); /* мигалки */
+        }
+        break;
+    case VT_TAXI: case VT_POLICE: case VT_SEDAN: default: /* седан; такси и полиция — с отличиями */
+        C(0, 2, 0, 6, 3, 14, paint);
+        C(0, 4, 4, 6, 5, 11, GLASS);
+        C(1, 4, 5, 5, 5, 10, AIR);
+        C(0, 4, 4, 0, 5, 4, paint); C(6, 4, 4, 6, 5, 4, paint);
+        C(0, 4, 11, 0, 5, 11, paint); C(6, 4, 11, 6, 5, 11, paint);
+        C(0, 6, 4, 6, 6, 11, paint);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        C(2, 2, 0, 4, 2, 0, BLACK);
+        C(2, 4, 8, 2, 4, 8, DARKWOOD); C(4, 4, 8, 4, 4, 8, DARKWOOD);
+        if (type == VT_TAXI) {
+            C(2, 6, 7, 4, 6, 8, LAMPGLASS); /* светящийся фонарь на крыше */
+            for (int b = 1; b <= 13; b += 2) { m[b][3][0] = BLACK; m[b][3][6] = BLACK; } /* шашечки */
+        }
+        if (type == VT_POLICE) {
+            C(0, 3, 3, 0, 3, 12, BLUE); C(6, 3, 3, 6, 3, 12, BLUE);
+            C(0, 2, 3, 0, 2, 12, BLACK); C(6, 2, 3, 6, 2, 12, BLACK);
+            C(1, 6, 6, 2, 6, 9, RED); C(4, 6, 6, 5, 6, 9, BLUE); /* мигалки */
+        }
+        break;
+    case VT_FIRE: /* кабина, цистерна и лестница на крыше */
+        C(0, 2, 0, 6, 3, 14, paint);
+        C(0, 4, 0, 6, 5, 5, paint);
+        C(0, 4, 1, 6, 5, 2, GLASS);
+        C(1, 4, 1, 5, 5, 2, AIR);
+        C(0, 4, 6, 6, 5, 14, paint);
+        C(0, 3, 6, 0, 3, 14, WHITE); C(6, 3, 6, 6, 3, 14, WHITE);
+        C(1, 6, 6, 1, 6, 14, METAL); C(5, 6, 6, 5, 6, 14, METAL);
+        for (int k = 7; k <= 14; k += 2) C(2, 6, k, 4, 6, k, METAL);
+        C(2, 6, 1, 2, 6, 1, RED); C(4, 6, 1, 4, 6, 1, BLUE);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, YELLOW); C(5, 3, 14, 5, 3, 14, YELLOW);
+        break;
+    case VT_TRUCK: /* кабина и грузовой фургон */
+        C(0, 2, 0, 6, 3, 14, METAL);
+        C(0, 4, 0, 6, 5, 4, paint);
+        C(0, 4, 1, 6, 5, 2, GLASS);
+        C(1, 4, 1, 5, 5, 2, AIR);
+        C(0, 4, 5, 6, 6, 14, WHITE);
+        C(0, 6, 0, 6, 6, 4, paint);
+        C(0, 4, 5, 0, 5, 6, paint); C(6, 4, 5, 6, 5, 6, paint);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        C(0, 5, 8, 0, 5, 12, paint); C(6, 5, 8, 6, 5, 12, paint); /* полоса по борту */
+        break;
+    case VT_BUS: /* маршрутка: длинная, с окнами по бортам и пустым салоном */
+        C(0, 2, 0, 6, 3, 14, paint);
+        C(0, 4, 0, 6, 6, 14, paint);
+        C(1, 4, 1, 5, 5, 13, AIR);
+        for (int k = 2; k <= 12; k += 2) { C(0, 4, k, 0, 5, k + 1, GLASS); C(6, 4, k, 6, 5, k + 1, GLASS); }
+        C(1, 4, 0, 5, 5, 1, GLASS); /* лобовое */
+        C(1, 4, 1, 5, 5, 1, AIR);
+        C(2, 4, 3, 2, 4, 3, DARKWOOD); C(4, 4, 3, 4, 4, 3, DARKWOOD);
+        C(2, 4, 6, 2, 4, 6, DARKWOOD); C(4, 4, 6, 4, 4, 6, DARKWOOD);
+        C(2, 4, 9, 2, 4, 9, DARKWOOD); C(4, 4, 9, 4, 4, 9, DARKWOOD);
+        C(0, 6, 0, 6, 6, 14, WHITE);
+        C(1, 3, 0, 1, 3, 0, LAMPGLASS); C(5, 3, 0, 5, 3, 0, LAMPGLASS);
+        C(1, 3, 14, 1, 3, 14, RED); C(5, 3, 14, 5, 3, 14, RED);
+        break;
+    }
 #undef C
 }
 
@@ -55,7 +193,8 @@ static void grid_cell(const Car *c, int a, int b, int *x, int *z) {
     }
 }
 
-int car_register(World *w, int x, int z, uint8_t paint, int heading) {
+int car_register(World *w, int x, int z, uint8_t paint, int heading) { return car_register_type(w, x, z, paint, heading, VT_SEDAN); }
+int car_register_type(World *w, int x, int z, uint8_t paint, int heading, int type) {
     int slot = -1;
     for (int k = 0; k < w->ncar; k++)
         if (w->car[k].state == CAR_NONE && !w->car[k].driven) { slot = k; break; }
@@ -66,6 +205,7 @@ int car_register(World *w, int x, int z, uint8_t paint, int heading) {
     Car *c = &w->car[slot];
     memset(c, 0, sizeof *c);
     c->state = CAR_PARKED;
+    c->type = (uint8_t)(type % VT_COUNT);
     c->paint = paint;
     c->heading = (uint8_t)heading;
     c->x = x;
@@ -79,7 +219,7 @@ int car_register(World *w, int x, int z, uint8_t paint, int heading) {
 void car_place(World *w, int i) {
     static uint8_t m[CAR_D][CAR_H][CAR_W];
     const Car *c = &w->car[i];
-    car_model(m, c->paint);
+    car_model(m, c->paint, c->type);
     for (int b = 0; b < CAR_D; b++)
         for (int y = 0; y < CAR_H; y++)
             for (int a = 0; a < CAR_W; a++) {
@@ -107,7 +247,7 @@ bool car_wake(World *w, int i) {
     static uint8_t vox[CAR_W * CAR_H * CAR_D];
     Car *c = &w->car[i];
     if (c->state != CAR_PARKED) return c->state == CAR_LIVE;
-    car_model(m, c->paint);
+    car_model(m, c->paint, c->type);
     int all = 0, here = 0;
     memset(vox, AIR, sizeof vox);
     for (int b = 0; b < CAR_D; b++)
@@ -299,16 +439,17 @@ void car_forces(World *w, float dt) {
         Car *c = &w->car[i];
         Body *b = body_of(w, i);
         if (!b) continue;
-        if (c->driven) { b->asleep = false; b->still = 0; }
+        if (c->driven || c->ai) { b->asleep = false; b->still = 0; }
         if (b->asleep) { c->grounded = 4; continue; }
         float up[3] = {b->rot[1], b->rot[4], b->rot[7]};
         float fwd[3] = {-b->rot[2], -b->rot[5], -b->rot[8]};
         float right[3];
         cross(up, fwd, right);
+        const VType *vt = &VTYPES[c->type % VT_COUNT];
         float target = c->steer * 0.62f / (1 + fabsf(c->speed) / 34.0f);
         c->angle += clampf(target - c->angle, -3 * dt, 3 * dt);
         float mass = b->mass, spring = mass * 32.0f / 1.4f, damp = mass * 2.2f;
-        bool engine = c->driven && !c->dead && c->flooded < 0.7f;
+        bool engine = (c->driven || c->ai) && !c->dead && c->flooded < 0.7f;
         int on = 0;
         for (int k = 0; k < 4; k++) {
             if (!(c->wheels & (1 << k))) continue;
@@ -333,18 +474,18 @@ void car_forces(World *w, float dt) {
             cross(b->ang, r, vel);
             for (int n = 0; n < 3; n++) vel[n] += b->vel[n];
             float vs = dot(vel, side), vf = dot(vel, dir);
-            float grip = c->handbrake && k >= 2 ? 0.45f : 1.7f;
+            float grip = (c->handbrake && k >= 2 ? 0.45f : 1.7f) * vt->grip;
             float limit = grip * (force > mass * 6 ? force : mass * 6) * dt;
             float js = clampf(-vs * heft(b, r, side) * 0.18f, -limit, limit);
             float drive = 0, hold = 0; /* разгон и торможение, клеток в секунду за секунду */
-            if (!c->driven) hold = 30;
+            if (!c->driven && !c->ai) hold = 30;
             else if (c->handbrake && k >= 2) hold = 40;
             else if (engine && c->gas > 0.08f) {
                 if (vf < -2) hold = 48 * c->gas;
-                else drive = 26 * c->gas * clampf(1 - vf / 52, 0, 1);
+                else drive = 26 * vt->power * c->gas * clampf(1 - vf / vt->top, 0, 1);
             } else if (engine && c->gas < -0.08f) {
                 if (vf > 2) hold = -48 * c->gas;
-                else drive = 18 * c->gas * clampf(1 + vf / 18, 0, 1);
+                else drive = 18 * vt->power * c->gas * clampf(1 + vf / 18, 0, 1);
             } else hold = 5;
             float jf = drive * mass * 0.25f * dt;
             if (hold > 0) jf = clampf(-vf, -hold * dt, hold * dt) * mass * 0.25f;
@@ -360,7 +501,7 @@ void car_forces(World *w, float dt) {
         ram(w, i, b);
         if (!(b = body_of(w, i))) continue;
         /* брошенная машина засыпает на колёсах */
-        if (!c->driven && on >= 3 && dot(b->vel, b->vel) < 0.6f && dot(b->ang, b->ang) < 0.05f) c->still += dt;
+        if (!c->driven && !c->ai && on >= 3 && dot(b->vel, b->vel) < 0.6f && dot(b->ang, b->ang) < 0.05f) c->still += dt;
         else c->still = 0;
         if (c->still > 0.8f) {
             b->asleep = true;
@@ -552,4 +693,113 @@ void car_update(World *w, float dt) {
             body_reshape(w, c->body);
         }
     }
+}
+
+/* ---------- движение на трассе ---------- */
+float hwy_lane_z(int dir, int lane) {
+    static const float Z[2][3] = {{41.5f, 47.5f, 53.5f}, {68.5f, 74.5f, 80.5f}};
+    return (float)(HWY_CZ * CH) + Z[dir & 1][lane % 3];
+}
+int traffic_count(const World *w) {
+    int n = 0;
+    for (int i = 0; i < w->ncar; i++) n += w->car[i].ai && w->car[i].state == CAR_LIVE;
+    return n;
+}
+/* лёгкий автопилот: держится в своей полосе и сбавляет скорость перед машиной впереди */
+static void ai_drive(World *w, int i, float dt) {
+    Car *c = &w->car[i];
+    Body *b = body_of(w, i);
+    if (!b) return;
+    float sgn = c->want_speed >= 0 ? 1.0f : -1.0f, want = c->want_speed < 0 ? -c->want_speed : c->want_speed;
+    float lane_z = 0;
+    /* полоса — ближайшая из своего направления */
+    float best = 1e9f;
+    for (int l = 0; l < 3; l++) {
+        float z = hwy_lane_z(sgn > 0 ? 0 : 1, l) - (float)w->oz, d = fabsf(z - b->pos[2]);
+        if (d < best) { best = d; lane_z = z; }
+    }
+    float up[3] = {b->rot[1], b->rot[4], b->rot[7]}, fwd[3] = {-b->rot[2], -b->rot[5], -b->rot[8]}, right[3];
+    cross(up, fwd, right);
+    float to_right = (sgn > 0 ? -1.0f : 1.0f) * (b->pos[2] - lane_z); /* >0: машина правее оси полосы */
+    float fr = fwd[2] * (sgn > 0 ? -1.0f : 1.0f);                     /* >0: нос смотрит правее направления полосы */
+    c->steer = clampf(-(0.09f * to_right + 2.6f * fr), -1, 1);
+    /* впереди медленнее: тормозим */
+    float ahead = 1e9f, ahead_v = want;
+    for (int k = 0; k < w->ncar; k++) {
+        if (k == i || w->car[k].state != CAR_LIVE) continue;
+        const Body *o = body_of(w, k);
+        if (!o) continue;
+        float dx = (o->pos[0] - b->pos[0]) * sgn, dz = o->pos[2] - b->pos[2];
+        if (dx < 3 || dx > 60 || fabsf(dz) > 4.5f) continue;
+        if (dx < ahead) { ahead = dx; ahead_v = (o->vel[0] * sgn) > 0 ? o->vel[0] * sgn : 0; }
+    }
+    float v = b->vel[0] * sgn, target = want;
+    if (ahead < 60) {
+        float safe = ahead_v + (ahead - 14.0f) * 0.9f;
+        if (safe < target) target = safe > 0 ? safe : 0;
+    }
+    c->gas = clampf((target - v) * 0.35f, -1, 1);
+    c->handbrake = false;
+    (void)dt;
+}
+void traffic_update(World *w, const float focus[3], float dt) {
+    if (!w->stream) return;
+    float hz0 = (float)(HWY_CZ * CH + 35 - w->oz), hz1 = (float)(HWY_CZ * CH + 87 - w->oz);
+    bool near_hwy = focus[2] > hz0 - 150 && focus[2] < hz1 + 150;
+    int count = 0;
+    for (int i = 0; i < w->ncar; i++) {
+        Car *c = &w->car[i];
+        if (!c->ai) continue;
+        Body *b = body_of(w, i);
+        if (c->state != CAR_LIVE || !b || c->driven) { c->ai = false; continue; }
+        float dx = b->pos[0] - focus[0];
+        bool flipped = b->rot[4] < 0.3f;
+        c->stuck = (flipped || (fabsf(c->speed) < 1.5f && c->want_speed != 0)) ? c->stuck + dt : 0;
+        if (c->dead || c->hp < 40 || c->stuck > 5 || !near_hwy || fabsf(dx) > 320 || b->pos[0] < -20 || b->pos[0] > SX + 20) {
+            if (c->dead || c->hp < 40 || c->stuck > 5) { c->ai = false; continue; } /* остаётся на дороге остовом */
+            b->asleep = false;
+            c->ai = false;
+            body_free(w, c->body);
+            c->state = CAR_NONE;
+            continue;
+        }
+        ai_drive(w, i, dt);
+        count++;
+    }
+    static float wait;
+    wait -= dt;
+    if (wait > 0 || !near_hwy || count >= 7) return;
+    wait = 1.2f;
+    int dir = (int)(rng_next(w) % 2), lane = (int)(rng_next(w) % 3);
+    float sgn = dir ? -1.0f : 1.0f, x = focus[0] - sgn * (110 + (float)(rng_next(w) % 90));
+    if (x < 24 || x > SX - 24) x = focus[0] + sgn * (130 + (float)(rng_next(w) % 60)), sgn = -sgn, dir ^= 1;
+    if (x < 24 || x > SX - 24) return;
+    float lz = hwy_lane_z(dir, lane) - (float)w->oz;
+    int heading = dir ? 1 : 3; /* нос вдоль направления: 1 — на -x, 3 — на +x */
+    int x0 = (int)x - CAR_D / 2, z0 = (int)lz - CAR_W / 2;
+    for (int zz = z0; zz < z0 + CAR_W; zz++)
+        for (int xx = x0 - 6; xx < x0 + CAR_D + 6; xx++)
+            for (int y = GROUND; y < GROUND + CAR_H; y++)
+                if (get_voxel(w, xx, y, zz) != AIR) return; /* занято */
+    for (int k = 0; k < w->ncar; k++) { /* не вплотную к другой машине */
+        const Car *o = &w->car[k];
+        float c[3];
+        if (o->state != CAR_NONE && car_center(w, k, c) && fabsf(c[2] - lz) < 5 && fabsf(c[0] - x) < 40) return;
+    }
+    static const uint8_t PAINTS[5] = {RED, BLUE, GREEN, WHITE, YELLOW};
+    static const uint8_t TYPES[9] = {VT_SEDAN, VT_SPORT, VT_JEEP, VT_PICKUP, VT_VAN, VT_TAXI, VT_TRUCK, VT_BUS, VT_POLICE};
+    int type = TYPES[rng_next(w) % 9];
+    uint8_t paint = type == VT_TAXI || type == VT_POLICE ? VTYPES[type].paint : PAINTS[rng_next(w) % 5];
+    int slot = car_register_type(w, x0, z0, paint, heading, type);
+    if (slot < 0) return;
+    car_place(w, slot);
+    if (!car_wake(w, slot)) return;
+    Car *c = &w->car[slot];
+    Body *b = &w->body[c->body];
+    float cruise = (30.0f + 5.0f * (float)lane + (float)(rng_next(w) % 8)) * (VTYPES[type].top > 60 ? 1.15f : VTYPES[type].top < 45 ? 0.85f : 1.0f);
+    c->ai = true;
+    c->want_speed = cruise * sgn;
+    c->stuck = 0;
+    b->vel[0] = cruise * sgn;
+    b->asleep = false;
 }

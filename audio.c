@@ -59,7 +59,7 @@ static inline float lowpass(float *state, float in, float hz) {
 static inline float aclamp(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 static inline float decay(float t, float tau) { return expf(-t / tau); }
 
-static const float LENGTH[S_KINDS] = {0.45f, 3.2f, 1.3f, 1.1f, 1.4f, 0.7f, 0.22f, 0.35f, 0.25f, 0.16f, 0.2f, 0.25f, 0.09f, 0.3f, 2.2f, 0.8f, 0.7f, 0.9f, 12.0f, 0.5f};
+static const float LENGTH[S_KINDS] = {0.45f, 3.2f, 1.3f, 1.1f, 1.4f, 0.7f, 0.22f, 0.35f, 0.25f, 0.16f, 0.2f, 0.25f, 0.09f, 0.3f, 2.2f, 0.8f, 0.7f, 0.9f, 16.5f, 0.5f};
 
 void audio_init(int rate) {
     memset(&A, 0, sizeof A);
@@ -210,25 +210,47 @@ static float voice_sample(Voice *v) {
         float n = white(&v->noise), body = lowpass(&v->band, n, t < 0.5f ? 1500 - 1800 * t : 600);
         return body * (decay(t, 0.18f) * 1.3f + 0.25f * decay(t, 0.5f) * (white(&v->noise) > 0.85f ? 3 : 0.6f)) * 0.8f;
     }
-    case S_SIREN: { /* электросирена: ротор раскручивается, вой плавно ползёт вверх, держится и садится; эхо от домов тремя отзвуками */
-        static const float DELAY[3] = {0, 0.31f, 0.67f}, GAIN[3] = {1.0f, 0.5f, 0.28f};
-        for (int k = 0; k < 3; k++) {
+    case S_SIREN: { /* электросирена С-40: ротор раскручивается, «вой» ползёт вверх, держится и затихает на выбеге;
+                       голос рупора, медленное «вращение» звука, эхо от домов и дальние сирены с запаздыванием и приглушением */
+        static const float DELAY[5] = {0, 0.27f, 0.58f, 1.05f, 1.7f}, GAIN[5] = {1.0f, 0.6f, 0.4f, 0.26f, 0.16f}, DETUNE[5] = {1.0f, 1.006f, 0.991f, 1.013f, 0.984f}, CUT[5] = {3400, 2200, 1500, 1100, 800};
+        float far_mix = 0;
+        for (int k = 0; k < 5; k++) {
             float u = t - DELAY[k];
             if (u < 0) continue;
-            float rise = u < 4.6f ? 0.5f - 0.5f * cosf(u * 3.14159265f / 4.6f) : 1.0f;
-            float fall = u > 6.2f ? aclamp((u - 6.2f) / 4.6f, 0, 1) : 0.0f;
-            float f = 250 + 310 * rise - 120 * fall * fall;
-            float amp = aclamp(u / 1.8f, 0, 1) * (u < 6.2f ? 1.0f : aclamp(1 - (u - 7.0f) / 3.6f, 0, 1));
+            float f, amp;
+            if (u < 1.4f) {
+                float x = u / 1.4f;
+                f = 140 + 190 * x * x * (3 - 2 * x);
+                amp = 0.12f + 0.88f * aclamp(u / 2.4f, 0, 1);
+            } else if (u < 8.0f) {
+                float x = (u - 1.4f) / 6.6f;
+                f = 330 + 270 * x * x * (3 - 2 * x);
+                amp = 1;
+            } else if (u < 10.2f) {
+                f = 600;
+                amp = 1;
+            } else {
+                f = 330 + 270 * expf(-(u - 10.2f) / 2.6f);
+                amp = aclamp(1 - (u - 12.6f) / 3.2f, 0, 1);
+            }
+            f *= DETUNE[k];
             v->phase[k] += f / A.rate;
             if (v->phase[k] >= 1) v->phase[k] -= floorf(v->phase[k]);
             float ph = v->phase[k] * TAU;
-            /* рупор богат нечётными гармониками и чуть «рычит» оборотами ротора */
-            float w = sinf(ph) + 0.55f * sinf(ph * 3) + 0.3f * sinf(ph * 5) + 0.16f * sinf(ph * 7) + 0.3f * sinf(ph * 2) + 0.1f * sinf(ph * 4);
-            w *= 1 + 0.16f * sinf(u * TAU * 6.5f) + 0.05f * n;
-            w *= amp * GAIN[k] * 0.36f;
-            s += k ? lowpass(k == 1 ? &v->low : &v->low2, w, 1700 - 500 * k) : w;
+            /* ротор с отверстиями даёт узкие импульсы: богатый ряд гармоник, нечётные сильнее; рупор подчёркивает 800–1800 Гц */
+            float w = 0;
+            for (int h = 1; h <= 9; h++) {
+                float hz = f * (float)h, horn = 1.0f + 1.2f * expf(-((hz - 1200) / 700) * ((hz - 1200) / 700));
+                float g = (h & 1 ? 1.0f : 0.35f) / (float)h * horn;
+                w += g * sinf(ph * (float)h + 0.4f * (float)h * (float)h);
+            }
+            float swirl = 1 + 0.16f * sinf(u * TAU * 2.3f + (float)k) + 0.05f * sinf(u * TAU * 7.1f); /* вращение рупора */
+            w *= swirl * (1 + 0.04f * n) * amp * GAIN[k] * 0.3f;
+            if (k < 3) s += lowpass(k == 0 ? &v->low : k == 1 ? &v->low2 : &v->band, w, CUT[k]);
+            else far_mix += w * (k == 3 ? 1.0f : 0.8f);
         }
-        s = lowpass(&v->band, s, 3200);
+        s += lowpass(&v->phase[5], far_mix, 950);
+        s = s * 0.9f;
         break;
     }
     case S_RIFLE: { /* очередь из трёх выстрелов: сухой щелчок и короткий гул */
