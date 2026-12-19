@@ -32,7 +32,10 @@ const VType VTYPES[VT_COUNT] = {
     {"ПОЖАРНАЯ",      RED,    0.80f, 40, 0.95f},
     {"ГРУЗОВИК",      BLUE,   0.75f, 40, 0.95f},
     {"МАРШРУТКА",     YELLOW, 0.80f, 42, 0.95f},
+    {"САМОКАТ",       GREEN,  1.25f, 34, 0.90f},
+    {"ЭЛЕКТРОСКУТЕР", RED,    1.45f, 48, 1.00f},
 };
+static bool is_scooter(int type) { return type == VT_SCOOTER || type == VT_MOPED; }
 
 /* цвет краски для значка в меню */
 uint32_t car_paint_rgb(uint8_t m) {
@@ -59,10 +62,36 @@ static void wheels_and_axles(uint8_t m[CAR_D][CAR_H][CAR_W]) {
 
 void car_model(uint8_t m[CAR_D][CAR_H][CAR_W], uint8_t paint, int type) {
     memset(m, AIR, CAR_D * CAR_H * CAR_W);
-    wheels_and_axles(m);
+    if (!is_scooter(type)) wheels_and_axles(m);
 #define C(a0, y0, b0, a1, y1, b1, mat) \
     for (int b = b0; b <= b1; b++) for (int y = y0; y <= y1; y++) for (int a = a0; a <= a1; a++) m[b][y][a] = mat
     switch (type) {
+    case VT_SCOOTER: /* электросамокат: колёса друг за другом, площадка с батареей, стойка и руль */
+        C(3, 0, 1, 3, 1, 3, BLACK); C(3, 0, 11, 3, 1, 13, BLACK); /* колёса */
+        C(3, 1, 2, 3, 1, 2, METAL); C(3, 1, 12, 3, 1, 12, METAL); /* оси */
+        C(2, 2, 4, 4, 2, 12, paint);                               /* площадка */
+        C(2, 3, 6, 4, 3, 10, BLACK);                               /* батарея под ногами */
+        C(3, 2, 3, 3, 2, 3, METAL);                                /* вилка */
+        C(3, 3, 3, 3, 6, 3, METAL);                                /* стойка */
+        C(1, 6, 3, 5, 6, 3, BLACK);                                /* руль */
+        C(3, 3, 1, 3, 3, 1, LAMPGLASS);                            /* фара */
+        C(3, 3, 13, 3, 3, 13, RED);                                /* стоп-сигнал на крыле */
+        C(3, 4, 11, 3, 4, 12, BLACK);                              /* заднее крыло */
+        break;
+    case VT_MOPED: /* электроскутер: сиденье, щиток, фара, багажник */
+        C(3, 0, 1, 3, 1, 3, BLACK); C(3, 0, 11, 3, 1, 13, BLACK);
+        C(3, 1, 2, 3, 1, 2, METAL); C(3, 1, 12, 3, 1, 12, METAL);
+        C(2, 2, 4, 4, 2, 12, paint);                               /* низкая подножка */
+        C(2, 3, 9, 4, 4, 13, paint);                               /* кузов под сиденьем */
+        C(2, 5, 9, 4, 5, 12, BLACK);                               /* сиденье */
+        C(2, 3, 4, 4, 5, 5, paint);                                /* щиток спереди */
+        C(3, 3, 3, 3, 3, 3, METAL); C(3, 4, 3, 3, 6, 3, METAL);    /* вилка и стойка */
+        C(1, 6, 3, 5, 6, 3, BLACK);                                /* руль */
+        C(3, 4, 2, 3, 5, 2, LAMPGLASS);                            /* фара */
+        C(2, 3, 14, 4, 3, 14, RED);                                /* задний свет */
+        C(2, 6, 13, 4, 6, 14, METAL);                              /* багажник */
+        C(3, 4, 11, 3, 4, 12, BLACK);
+        break;
     case VT_SPORT: /* низкий клин, длинный капот, антикрыло */
         C(0, 2, 0, 6, 2, 14, paint);
         C(0, 3, 2, 6, 3, 13, paint);
@@ -277,6 +306,7 @@ bool car_wake(World *w, int i) {
     grid_origin(c, origin);
     yaw_quat((float)c->heading * 1.5707963f, q);
     c->body = body_spawn(w, vox, CAR_W, CAR_H, CAR_D, origin, q, i + 1);
+    if (c->body >= 0) w->body[c->body].scooter = is_scooter(c->type);
     c->state = CAR_LIVE;
     c->hp = 100.0f * here / all;
     c->still = 0;
@@ -330,10 +360,14 @@ static bool solid_under(const World *w, const Body *self, const float p[3], bool
 }
 
 static const float WHEEL[4][2] = {{0.6f, 2.5f}, {6.4f, 2.5f}, {0.6f, 12.5f}, {6.4f, 12.5f}};
+/* у самоката и скутера колёса друг за другом посередине: узкая колея, поэтому их держит стабилизатор */
+static const float WHEEL_S[4][2] = {{2.6f, 2.5f}, {4.4f, 2.5f}, {2.6f, 12.5f}, {4.4f, 12.5f}};
+static bool body_scooter(const Body *b) { return b->scooter; }
 
 /* расстояние от крепления колеса до опоры вдоль «низа» машины; SPRING — колесо в воздухе */
 static float wheel_ray(const World *w, const Body *b, int wheel, const float up[3], float mount[3]) {
-    world_of(b, WHEEL[wheel][0], MOUNT, WHEEL[wheel][1], mount);
+    const float(*wp)[2] = body_scooter(b) ? WHEEL_S : WHEEL;
+    world_of(b, wp[wheel][0], MOUNT, wp[wheel][1], mount);
     for (float d = 0.6f; d < SPRING; d += 0.12f) {
         float p[3] = {mount[0] - up[0] * d, mount[1] - up[1] * d, mount[2] - up[2] * d};
         bool world;
@@ -540,7 +574,7 @@ void car_forces(World *w, float dt) {
 static int wheel_bits(const Body *b) {
     int bits = 0;
     for (int k = 0; k < 4; k++) {
-        int a = k & 1 ? 6 : 0, z0 = k < 2 ? 1 : 11, n = 0;
+        int a = body_scooter(b) ? 3 : k & 1 ? 6 : 0, z0 = k < 2 ? 1 : 11, n = 0;
         for (int z = z0; z < z0 + 3; z++)
             for (int y = 0; y < 2; y++) n += b->vox[a + y * b->w + z * b->w * b->h] != AIR;
         if (n >= 3) bits |= 1 << k;

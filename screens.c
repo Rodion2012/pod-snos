@@ -82,10 +82,10 @@ int screens_layout(const Game *g, Btn out[24]) {
     }
     case SCR_PLAY:
         if (g->veh_open) { /* меню транспорта: сетка карточек 4 в ряд и «закрыть» */
-            float pw = 150 * u < W - 8 * u ? 150 * u : W - 8 * u, px = (W - pw) / 2, gap = 2.2f * u, cw = (pw - 5 * gap) / 4, ch = 22 * u;
+            float pw = 150 * u < W - 8 * u ? 150 * u : W - 8 * u, px = (W - pw) / 2, gap = 2.2f * u, cw = (pw - 6 * gap) / 5, ch = 22 * u;
             n = add(out, n, B_VCLOSE, px + pw - 24 * u, 7.5f * u, 22 * u, 9 * u);
-            for (int i = 0; i < VT_COUNT; i++) n = add(out, n, B_VEH + i, px + gap + (i % 4) * (cw + gap), 20 * u + (i / 4) * (ch + gap), cw, ch);
-            n = add(out, n, B_HWY, px + gap + (VT_COUNT % 4) * (cw + gap), 20 * u + (VT_COUNT / 4) * (ch + gap), cw, ch);
+            for (int i = 0; i < VT_COUNT; i++) n = add(out, n, B_VEH + i, px + gap + (i % 5) * (cw + gap), 20 * u + (i / 5) * (ch + gap), cw, ch);
+            n = add(out, n, B_HWY, px + gap + (VT_COUNT % 5) * (cw + gap), 20 * u + (VT_COUNT / 5) * (ch + gap), cw, ch);
             break;
         }
         if (win_panel(g)) {
@@ -1030,9 +1030,25 @@ static void icon_vehicle(Canvas c, float x, float y, float s, int type, uint32_t
     static const float CAB[VT_COUNT][4] = {
         {0.28f, 0.72f, 0.40f, 0.36f}, {0.36f, 0.70f, 0.28f, 0.28f}, {0.16f, 0.88f, 0.50f, 0.44f}, {0.08f, 0.44f, 0.44f, 0.38f},
         {0.00f, 0.22f, 0.40f, 0.40f}, {0.28f, 0.72f, 0.40f, 0.36f}, {0.28f, 0.72f, 0.40f, 0.36f}, {0.00f, 0.22f, 0.40f, 0.40f},
-        {0.00f, 0.26f, 0.46f, 0.40f}, {0.00f, 0.24f, 0.46f, 0.40f}, {0.02f, 0.98f, 0.46f, 0.36f}};
-    const float *k = CAB[type % VT_COUNT];
+        {0.00f, 0.26f, 0.46f, 0.40f}, {0.00f, 0.24f, 0.46f, 0.40f}, {0.02f, 0.98f, 0.46f, 0.36f}, {0, 0, 0, 0}, {0, 0, 0, 0}};
     float len = 2 * s, x0 = x - s, base = y + 0.1f * s;
+    if (type == VT_SCOOTER || type == VT_MOPED) { /* самокат и скутер: два колеса, площадка, стойка с рулём */
+        bool moped = type == VT_MOPED;
+        ui_rect(c, x0 + len * 0.28f, base - 0.34f * s, len * 0.46f, 0.14f * s, 0.05f * s, paint, paint, 1);
+        if (moped) {
+            ui_rect(c, x0 + len * 0.5f, base - 0.62f * s, len * 0.26f, 0.32f * s, 0.1f * s, paint, paint, 1);
+            ui_rect(c, x0 + len * 0.5f, base - 0.72f * s, len * 0.24f, 0.1f * s, 0.04f * s, INK, INK, 1);
+        }
+        ui_line(c, x0 + len * 0.27f, base - 0.3f * s, x0 + len * 0.3f, base - 0.95f * s, 0.07f * s, 0xC9D1DB, 1);
+        ui_line(c, x0 + len * 0.22f, base - 0.97f * s, x0 + len * 0.38f, base - 0.97f * s, 0.07f * s, INK, 1);
+        for (int i = 0; i < 2; i++) {
+            float wx = x0 + len * (i ? 0.82f : 0.2f);
+            ui_circle(c, wx, base + 0.02f * s, 0.2f * s, INK, 1);
+            ui_circle(c, wx, base + 0.02f * s, 0.09f * s, 0xC9D1DB, 1);
+        }
+        return;
+    }
+    const float *k = CAB[type % VT_COUNT];
     /* высокий кузов у фургонов, скорой, грузовика и маршрутки */
     bool box = type == VT_VAN || type == VT_AMBULANCE || type == VT_TRUCK;
     ui_rect(c, x0, base - 0.5f * s, len, 0.55f * s, 0.12f * s, paint, paint, 1);

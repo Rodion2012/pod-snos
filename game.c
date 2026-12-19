@@ -2499,6 +2499,30 @@ int main(void) {
             g->moving = false;
             game_car(g);
         }
+        /* самокат и скутер стоят на колёсах и слушаются руля */
+        for (int t = VT_SCOOTER; t <= VT_MOPED; t++) {
+            game_load(g, 0);
+            screens_go(g, SCR_PLAY);
+            g->cam = (Camera){{96, GROUND + 5, 60}, 0.0f, 0.0f};
+            for (int i = 0; i < 5; i++) game_update(g, 1.0f / 30);
+            game_spawn_vehicle(g, t);
+            CHECK(g->driving, "%s не появился", VTYPES[t].name);
+            if (!g->driving) continue;
+            Car *car = &w->car[g->driving - 1];
+            const Body *b = &w->body[car->body];
+            for (int i = 0; i < 60; i++) world_step(w, 1.0f / 30);
+            printf("%s: колёс на земле %.0f, наклон %.3f\n", VTYPES[t].name, car->grounded, b->rot[4]);
+            CHECK(car->grounded >= 2 && b->rot[4] > 0.9f, "%s не стоит: колёс %.0f наклон %.2f", VTYPES[t].name, car->grounded, b->rot[4]);
+            float h0 = atan2f(b->rot[2], b->rot[8]);
+            car->gas = 1; car->steer = 1;
+            for (int i = 0; i < 45; i++) world_step(w, 1.0f / 30);
+            float turned = atan2f(b->rot[2], b->rot[8]) - h0;
+            turned -= 6.2831853f * floorf(turned / 6.2831853f + 0.5f);
+            printf("%s: поворот %.2f рад, наклон %.3f\n", VTYPES[t].name, turned, b->rot[4]);
+            CHECK(fabsf(turned) > 0.2f && b->rot[4] > 0.6f, "%s не слушается руля или упал", VTYPES[t].name);
+            car->gas = 0; car->steer = 0;
+            game_car(g);
+        }
         /* карточки рисуются без ошибок */
         game_load(g, 0);
         screens_go(g, SCR_PLAY);
@@ -2713,6 +2737,24 @@ int main(void) {
             printf("ударная волна: стёкол вблизи осталось %d из %d, вдали %d из %d\n", near_left, near_n, far_left, far_n);
             CHECK(near_left < near_n * 8 / 10, "волна не бьёт стёкла: %d из %d", near_left, near_n);
             CHECK(far_left == far_n, "волна бьёт слишком далеко: %d из %d", far_left, far_n);
+        }
+        /* обломки оседают кучами щебня и остаются */
+        {
+            game_load(g, 0);
+            for (int y = GROUND; y < GROUND + 30; y++)
+                for (int z = 150; z < 190; z++)
+                    for (int x = 100; x < 140; x++) w->v[IDX(x, y, z)] = AIR;
+            for (int k = 0; k < 500; k++) {
+                float p[3] = {110.0f + (float)(k % 20), GROUND + 10.0f + (float)(k / 20 % 10), 160.0f + (float)(k / 200 * 8) + (float)(k % 7)}, from[3] = {p[0], p[1] - 2, p[2]};
+                spawn_debris(w, p, k % 3 ? BRICK : WOOD, from, 3.0f);
+            }
+            for (int i = 0; i < 300; i++) world_step(w, 1.0f / 60);
+            int pile = 0;
+            for (int y = GROUND; y < GROUND + 6; y++)
+                for (int z = 150; z < 190; z++)
+                    for (int x = 100; x < 140; x++) pile += w->v[IDX(x, y, z)] != AIR;
+            printf("щебень: осело %d кубиков, в воздухе ещё %d\n", pile, w->ndebris);
+            CHECK(pile > 20, "щебень не оседает: %d, обломков %d", pile, w->ndebris);
         }
         /* вода тушит огонь */
         water_box(w, 92, GROUND, 180, 96, GROUND, 184);

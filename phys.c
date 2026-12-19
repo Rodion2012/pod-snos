@@ -1060,6 +1060,11 @@ float phys_step(World *w, float dt) {
             float heavy = clampf(b->mass / 900, 0, 1);
             if (m->speed > 7 && b->age > 0.08f) {
                 emit(w, EV_IMPACT, m->at, clampf(m->speed / 28, 0.1f, 1) * (0.35f + 0.65f * clampf(b->mass / 300, 0, 1)), m->mat);
+                if (m->speed > 9 && m->mat != AIR) { /* брызги обломков и искры от удара */
+                    float from[3] = {m->at[0], m->at[1] - 1.0f, m->at[2]};
+                    int bits = 1 + (int)(heavy * 5.0f + m->speed / 12.0f);
+                    for (int k = 0; k < bits; k++) spawn_debris(w, m->at, m->mat, from, 5.0f + m->speed * 0.25f);
+                }
                 if (m->speed > 10 && b->mass > 60) {
                     puff(w, m->at, 3.0f, 1.2f + heavy * 2, false);
                     if (heavy * m->speed / 28 > shake) shake = heavy * m->speed / 28;

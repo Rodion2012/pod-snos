@@ -50,6 +50,7 @@ typedef struct {
     int gen;               /* сколько раз уже раскалывалось */
     float push[3], turn[3]; /* выталкивание из проникновения */
     int car;               /* номер машины + 1, у обычных кусков 0 */
+    bool scooter;          /* самокат или скутер: колёса друг за другом по центру */
     bool drone;            /* это дрон игрока: им управляет drone.c */
     bool bot;              /* солдат: стоит и ходит сам, им управляет drone.c */
     bool uav;              /* дрон-камикадзе: летит по прямой, им управляет drone.c */
@@ -194,7 +195,7 @@ void water_flow(const World *, const float p[3], float out[2]);
 void water_splash(World *, const float c[3], float r);
 
 /* машины */
-enum { VT_SEDAN, VT_SPORT, VT_JEEP, VT_PICKUP, VT_VAN, VT_TAXI, VT_POLICE, VT_AMBULANCE, VT_FIRE, VT_TRUCK, VT_BUS, VT_COUNT };
+enum { VT_SEDAN, VT_SPORT, VT_JEEP, VT_PICKUP, VT_VAN, VT_TAXI, VT_POLICE, VT_AMBULANCE, VT_FIRE, VT_TRUCK, VT_BUS, VT_SCOOTER, VT_MOPED, VT_COUNT };
 typedef struct { const char *name; uint8_t paint; float power, top, grip; } VType;
 extern const VType VTYPES[VT_COUNT];
 uint32_t car_paint_rgb(uint8_t paint);

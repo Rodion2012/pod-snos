@@ -1469,7 +1469,13 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     const uint8_t col[5] = {RED, BLUE, GREEN, WHITE, YELLOW};
     if (!hwy) {
     if (h & 3) car(w, bx + 5, bz + 36 + (int)(h >> 4) % 70, col[h >> 20 & 3], false);
-    hydrant(w, bx + 22, bz + 28 + (int)(h >> 14) % 90);
+    int hz = bz + 28 + (int)(h >> 14) % 90;
+    hydrant(w, bx + 22, hz);
+    if (h >> 9 & 1) { /* электросамокаты и скутер у тротуара: берите и катайтесь */
+        int zs = hz >= bz + 46 ? hz - 18 : hz + 4;
+        int sc = car_register_type(w, bx + 19, zs, col[(h >> 24) & 3], 0, (h >> 11 & 1) ? VT_MOPED : VT_SCOOTER);
+        if (sc >= 0) car_place(w, sc);
+    }
     bin(w, bx + 22, bz + 104);
     if (h >> 17 & 1) {
         const int spot[1][2] = {{bx + 50 + (int)(h >> 5) % 60, bz + 22}};

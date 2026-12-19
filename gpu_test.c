@@ -352,24 +352,27 @@ static int vehview(void) {
     g->w = W; g->h = H;
     World *w = &g->world;
     bots_clear(w);
-    for (int z = 4; z < 44; z++)
+    for (int z = 4; z < 80; z++)
         for (int x = 8; x < 220; x++) {
             for (int y = GROUND; y < GROUND + 24; y++) w->v[IDX(x, y, z)] = AIR;
             w->v[IDX(x, GROUND - 1, z)] = ASPHALT;
         }
     for (int t = 0; t < VT_COUNT; t++) {
-        int i = car_register_type(w, 14 + t * 18, 12, VTYPES[t].paint, 1, t);
+        int i = car_register_type(w, 14 + (t % 8) * 18, 6 + (t / 8) * 24, VTYPES[t].paint, 1, t);
         if (i >= 0) car_place(w, i);
     }
     w->dirty = true;
     g->time_in = 10;
     for (int k = 0; k < 2; k++) {
-        g->cam = (Camera){{14 + (k ? 8.5f : 3.0f) * 18 - 4, GROUND + 15, 50}, 3.1416f, -0.28f};
+        g->cam = (Camera){{14 + (k ? 2.0f : 3.5f) * 18, GROUND + (k ? 8.0f : 14.0f), k ? 56 : 68}, 3.1416f, k ? -0.2f : -0.28f};
         advance(g, 0.4f);
         char name[16];
         snprintf(name, sizeof name, "s_v_%d", k);
         snap(g, name, W, H);
     }
+    g->veh_open = true;
+    advance(g, 0.2f);
+    snap(g, "s_v_menu", W, H);
     /* солдаты: ряд из поз перед камерой */
     return 0;
 }
@@ -394,6 +397,29 @@ static int hwyview(void) {
         snap(g, name, W, H);
     }
     printf("машин %d, окно (%d,%d), поз %.1f %.1f %.1f\n", traffic_count(&g->world), g->world.ox, g->world.oz, g->cam.pos[0], g->cam.pos[1], g->cam.pos[2]);
+    return 0;
+}
+/* самокат и скутер глазами водителя */
+static int scootview(void) {
+    Game *g = game_new(0);
+    int W = 1200, H = 560;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    for (int k = 0; k < 2; k++) {
+        if (g->driving) game_car(g);
+        g->cam = (Camera){{96 + 30 * k, GROUND + 5, 60}, 0.0f, 0.0f};
+        advance(g, 0.5f);
+        game_spawn_vehicle(g, k ? VT_MOPED : VT_SCOOTER);
+        advance(g, 1.0f);
+        g->moving = true; g->move_start[0] = g->move_now[0] = 300; g->move_start[1] = 300; g->move_now[1] = 300 - g->h * 0.14f;
+        advance(g, 1.2f);
+        char name[16];
+        snprintf(name, sizeof name, "s_sc_%d", k);
+        snap(g, name, W, H);
+        g->moving = false;
+    }
     return 0;
 }
 /* улицы нового города и старого: ширина дорог и движение */
@@ -568,6 +594,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !__builtin_strcmp(argv[1], "veh")) return vehview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "hwy")) return hwyview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "roads")) return roadview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "scoot")) return scootview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "wrapcheck")) return wrapcheck();
     if (argc > 1 && !__builtin_strcmp(argv[1], "shifttime")) return shifttime();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drone")) return drone();

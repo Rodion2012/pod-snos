@@ -112,6 +112,22 @@ int prune(World *w) {
         }
     return removed;
 }
+/* осевший обломок становится кубиком щебня: развалины не исчезают, а остаются кучами, как в Teardown */
+static int rubble_budget;
+static bool rubble_settle(World *w, Debris *d) {
+    if (rubble_budget <= 0 || d->mat == WATER || d->mat == LEAF || d->mat == BURNING || d->mat == LAMPGLASS || d->mat == AIR) return false;
+    if (rng_next(w) % 2) return false;
+    int x = (int)d->pos[0], y = (int)d->pos[1], z = (int)d->pos[2];
+    if (!inside(x, y, z) || y < GROUND || y > GROUND + 40 || w->v[IDX(x, y, z)] != AIR) return false;
+    bool under = y == GROUND || (y > 0 && w->v[IDX(x, y - 1, z)] != AIR && w->v[IDX(x, y - 1, z)] != WATER);
+    if (!under) return false;
+    float p[3] = {x + 0.5f, y + 0.5f, z + 0.5f};
+    if (water_at(w, p)) return false;
+    set_voxel(w, x, y, z, d->mat);
+    w->dirty = true;
+    rubble_budget--;
+    return true;
+}
 void spawn_debris(World *w, const float p[3], uint8_t m, const float from[3], float power) {
     if (w->ndebris >= MAX_DEBRIS) return;
     float d[3] = {p[0] - from[0], p[1] - from[1], p[2] - from[2]};
@@ -126,7 +142,7 @@ void spawn_debris(World *w, const float p[3], uint8_t m, const float from[3], fl
     }
     b->vel[1] += 5.0f;
     b->mat = m == BURNING ? DARKWOOD : m;
-    b->life = 0.8f + rng_f(w) * 1.6f;
+    b->life = 1.2f + rng_f(w) * 2.2f;
 }
 static void cell_debris(World *w, int i, uint8_t m, const float from[3], float power) {
     int x, y, z;
@@ -328,6 +344,7 @@ static void burn_step(World *w) {
 }
 
 float world_step(World *w, float dt) {
+    rubble_budget = 6;
     /* отложенные взрывы бочек */
     for (int q = 0; q < w->npending; q++) {
         w->pending[q].delay -= dt;
@@ -389,10 +406,13 @@ float world_step(World *w, float dt) {
             d.vel[1] += 36.0f * dt; /* мелочь всплывает */
             d.life += dt * 0.7f;
         }
-        if (n[1] < GROUND || (inside(x, y, z) && w->v[IDX(x, y, z)] != AIR)) {
+        bool hit = n[1] < GROUND || (inside(x, y, z) && w->v[IDX(x, y, z)] != AIR);
+        if (hit) {
             d.vel[0] *= 0.6f; d.vel[1] *= -0.3f; d.vel[2] *= 0.6f;
+            if (d.vel[0] * d.vel[0] + d.vel[1] * d.vel[1] + d.vel[2] * d.vel[2] < 16.0f && rubble_settle(w, &d)) continue;
         } else memcpy(d.pos, n, sizeof n);
         if (d.life > 0) w->debris[m++] = d;
+        else if (rng_next(w) % 4 == 0) rubble_settle(w, &d); /* срок вышел: часть обломков остаётся щебнем */
     }
     w->ndebris = m;
     water_step(w, dt);
