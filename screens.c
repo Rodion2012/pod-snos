@@ -17,7 +17,7 @@
 enum {
     B_NONE, B_USE /* = 1, на это опирается game_update */, B_JUMP, B_SLOW, B_PAUSE, B_DETONATE, B_HAMMER, B_GRENADE, B_DYNAMITE, B_LAUNCHER, B_SALVO, B_SHAHED, B_UAVCAM, B_CAR,
     B_DRONE, B_DMODE, B_DROP, B_RTH, B_GIMBAL, B_RATES, B_RACE, B_FLIP, B_VIEW,
-    B_PLAY, B_MAPS, B_SETTINGS, B_RESUME, B_RESTART, B_TO_MENU, B_NEXT, B_BACK, B_SPAWN, B_VCLOSE, B_HWY, B_UPD_CHECK, B_UPD_OPEN,
+    B_PLAY, B_MAPS, B_SETTINGS, B_RESUME, B_RESTART, B_TO_MENU, B_NEXT, B_BACK, B_SPAWN, B_VCLOSE, B_HWY, B_UPD_CHECK, B_UPD_OPEN, B_BOOM,
     B_CARD = 40, B_SET = 64 /* + строка * 8 + вариант */, B_VEH = 200 /* + вид машины */
 };
 
@@ -109,6 +109,7 @@ int screens_layout(const Game *g, Btn out[24]) {
             n = circle_button(out, n, B_RATES, W - 45 * u, 29 * u, 6.5f * u);
             n = circle_button(out, n, B_RACE, W - 61 * u, 29 * u, 6.5f * u);
             if (drone_upside_down(&g->world)) n = circle_button(out, n, B_FLIP, W - 29 * u, 52 * u, 8.5f * u);
+            n = circle_button(out, n, B_BOOM, W - 13 * u, 74 * u, 7.2f * u);
             break;
         }
         if (g->driving) {
@@ -229,6 +230,7 @@ static void press(Game *g, int b) {
     case B_UAVCAM: game_uav_view(g); break;
     case B_RACE: game_race(g); break;
     case B_FLIP: game_drone_flip(g); break;
+    case B_BOOM: game_drone_detonate(g); break;
     case B_VIEW: game_view_toggle(g); break;
     case B_HAMMER: case B_GRENADE: case B_DYNAMITE: case B_LAUNCHER: case B_SALVO: case B_SHAHED:
         g->tool = b - B_HAMMER;
@@ -356,7 +358,7 @@ void game_pad(Game *g, const Pad *p, float dt) {
         else press(g, map[i]);
     }
     if (edge & PAD_LS) press(g, B_SLOW);
-    if (edge & PAD_RS) press(g, B_VIEW);
+    if (edge & PAD_RS) press(g, g->piloting ? B_BOOM : B_VIEW);
     if (edge & PAD_UP) press(g, B_SPAWN);
     if (edge & PAD_DOWN) press(g, B_DETONATE);
     if (edge & PAD_LEFT) press(g, pad_tool_step(g, -1));
@@ -926,6 +928,17 @@ static void draw_flight(Canvas c, const Game *g, const Btn *b, int n) {
         y = k->y + k->h / 2;
         ui_ring(c, x, y - 1.8f * u, 3.2f * u, 0.6f * u, 0xFFFFFF, 1);
         ui_text(c, x, y + 5.2f * u, 1.7f * u, 1, 0xFFFFFF, 1, "ПЕРЕВОРОТ");
+    }
+    k = find(b, n, B_BOOM);
+    if (k) {
+        round_button(c, g, k, 0x8A1F12, 0.9f, 0xFFC0B5);
+        x = k->x + k->w / 2;
+        y = k->y + k->h / 2;
+        for (int i = 0; i < 8; i++) {
+            float a = (float)i * 0.7854f;
+            ui_line(c, x + cosf(a) * 1.3f * u, y - 1.4f * u + sinf(a) * 1.3f * u, x + cosf(a) * 3.3f * u, y - 1.4f * u + sinf(a) * 3.3f * u, 0.55f * u, 0xFFFFFF, 1);
+        }
+        ui_text(c, x, y + 4.4f * u, 1.8f * u, 1, 0xFFFFFF, 1, "ПОДРЫВ");
     }
     k = find(b, n, B_DROP);
     round_button(c, g, k, g->charges > 0 ? RED : 0x4A525E, 0.82f, 0xFFC0B5);

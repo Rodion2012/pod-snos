@@ -72,7 +72,7 @@ typedef struct {
 #define DRONE_D 5
 #define DRONE_RANGE 260.0f /* дальше этого связь пропадает */
 enum { DM_AUTO, DM_STAB, DM_ACRO, DM_MODES };
-enum { DR_NONE, DR_CRASH, DR_WATER, DR_BLAST, DR_SHOT };
+enum { DR_NONE, DR_CRASH, DR_WATER, DR_BLAST, DR_SHOT, DR_SELF };
 typedef struct {
     bool on, armed, controlled, rth, forced, landed, broke;
     uint8_t mode, tilt;            /* режим полёта и угол камеры */
@@ -219,6 +219,7 @@ void drone_camera(const World *, Camera *);
 bool drone_center(const World *, float out[3]);
 bool drone_free(const World *, const float pos[3]); /* помещается ли дрон */
 void drone_arm(World *, bool on);
+bool drone_self_destruct(World *); /* подрыв своего дрона пилотом: он разлетается, точку взрыва игра берёт до вызова */
 void drone_return(World *, bool on, bool forced);
 void drone_attitude(const World *, float *roll, float *pitch);
 void bots_spawn(World *, const int spots[][2], int n); /* расставить солдат */

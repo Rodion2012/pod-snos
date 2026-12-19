@@ -112,6 +112,14 @@ void drone_arm(World *w, bool on) {
     if (on) { b->asleep = false; b->still = 0; }
 }
 
+static void destroy(World *w, int reason);
+bool drone_self_destruct(World *w) {
+    Drone *d = &w->drone;
+    if (!d->on || !d->armed || !body_of(w)) return false;
+    destroy(w, DR_SELF);
+    return true;
+}
+
 void drone_return(World *w, bool on, bool forced) {
     Drone *d = &w->drone;
     Body *b = body_of(w);
@@ -943,7 +951,14 @@ static void bot_pick_post(World *w, Bot *b) {
             float dx = o->go[0] - x, dz = o->go[1] - z, d = sqrtf(dx * dx + dz * dz);
             if (d < 9) crowd += 9 - d;
         }
-        float sc = sky * 3 - crowd - r * 0.15f;
+        /* стена рядом с боку даёт укрытие: стоять у стены лучше, чем посреди площади */
+        int walls = 0;
+        for (int q = 0; q < 4; q++) {
+            float qa = (float)q * 1.5708f, wx = x + sinf(qa) * 3.0f, wz = z + cosf(qa) * 3.0f;
+            if (get_voxel(w, (int)wx, GROUND + 3, (int)wz) != AIR) walls++;
+        }
+        if (walls > 2) walls = 2;
+        float sc = sky * 3 - crowd - r * 0.15f + (float)walls * 1.3f;
         if (sc > best) { best = sc; b->go[0] = x; b->go[1] = z; }
     }
 }
@@ -972,8 +987,12 @@ void bots_update(World *w, float dt) {
         memcpy(th[MAX_UAV].vel, dbody->vel, 12);
         th[MAX_UAV].eta = 99;
     }
+    int lead_target = -1; /* командир (первый живой солдат в ENGAGE) называет цель, остальные стараются бить туда же */
     for (int i = 0; i < MAX_BOTS; i++)
-        if (w->bot[i].on && w->bot[i].state == BS_ENGAGE && w->bot[i].target >= 0 && w->bot[i].target <= MAX_UAV) focus[w->bot[i].target]++;
+        if (w->bot[i].on && w->bot[i].state == BS_ENGAGE && w->bot[i].target >= 0 && w->bot[i].target <= MAX_UAV) {
+            focus[w->bot[i].target]++;
+            if (lead_target < 0) lead_target = w->bot[i].target;
+        }
     if (w->alarm > 0) w->alarm -= dt;
     for (int i = 0; i < MAX_BOTS; i++) {
         Bot *b = &w->bot[i];
@@ -1017,11 +1036,21 @@ void bots_update(World *w, float dt) {
                 float d = sqrtf((th[k].pos[0] - eye[0]) * (th[k].pos[0] - eye[0]) + (th[k].pos[1] - eye[1]) * (th[k].pos[1] - eye[1]) + (th[k].pos[2] - eye[2]) * (th[k].pos[2] - eye[2]));
                 float lim = k == MAX_UAV ? 120.0f : BOT_RANGE;
                 if (d > lim || !bot_sees(w, eye, th[k].pos)) continue;
-                float sc = 1.0f / (1.0f + d / 60.0f) + (k < MAX_UAV ? 1.5f / (0.6f + th[k].eta) : 0) + 0.35f * (float)(focus[k] - (b->target == k && b->state == BS_ENGAGE ? 1 : 0)) + (b->target == k ? 0.25f : 0);
+                float sc = 1.0f / (1.0f + d / 60.0f) + (k < MAX_UAV ? 1.5f / (0.6f + th[k].eta) : 0) + 0.35f * (float)(focus[k] - (b->target == k && b->state == BS_ENGAGE ? 1 : 0)) + (b->target == k ? 0.25f : 0) + (k == lead_target && b->state != BS_ENGAGE ? 0.5f : 0);
                 if (sc > best) { best = sc; best_k = k; }
             }
             if (best_k >= 0) {
                 if (b->target != best_k) b->track = 0;
+                if (b->state != BS_ENGAGE) { /* первый заметивший кричит: соседи тут же смотрят туда и встают по местам */
+                    for (int j = 0; j < MAX_BOTS; j++) {
+                        Bot *o = &w->bot[j];
+                        if (!o->on || o == b || o->state == BS_ENGAGE || o->state == BS_COVER) continue;
+                        float ex = o->pos[0] - b->pos[0], ez = o->pos[2] - b->pos[2];
+                        if (ex * ex + ez * ez > 60.0f * 60.0f) continue;
+                        o->seen = 0;
+                        if (o->state == BS_PATROL) { o->state = BS_POST; bot_pick_post(w, o); }
+                    }
+                }
                 b->target = best_k;
                 b->lost = 0;
                 b->state = BS_ENGAGE;
@@ -1056,7 +1085,7 @@ void bots_update(World *w, float dt) {
                 run = true;
                 moving = bot_go(w, b, tp[0], tp[2], 9.0f, dt);
             }
-            b->crouched = !moving && dist > 60 && b->scare <= 0;
+            b->crouched = !moving && (dist > 60 || b->reload > 0) && b->scare <= 0; /* перезаряжаемся пригнувшись */
             float want = atan2f(dx, dz);
             if (!moving) bot_turn(b, want, 7.0f * b->skill + 1.5f, dt);
             float el = atan2f(dy, hd + 0.01f);
@@ -1095,6 +1124,7 @@ void bots_update(World *w, float dt) {
                 }
                 (void)cross_rate;
                 if (rng_f(w) < p) {
+                    if (b->skill < 1.1f) b->skill += 0.01f; /* попал — пристрелялся */
                     if (uav) uav_hit(w, b->target);
                     else if (dr->on) {
                         dr->hp -= 6;

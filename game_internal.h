@@ -62,6 +62,7 @@ struct Game {
     float walk_phase, walk_amp, tp_dist; /* шаг фигурки и расстояние камеры за спиной */
     bool tps, safe_ok;                  /* вид от третьего лица */
     bool veh_open;                      /* открыто меню транспорта */
+    float boom_arm;                     /* первое нажатие «подрыв» взводит кнопку на пару секунд */
     int spawned;                        /* сколько машин вызвано за уровень (для разных цветов) */
     /* дрон: смотрим его камерой, слева стик тяги и рыскания, справа — наклона */
     bool piloting;
@@ -92,6 +93,7 @@ void game_detonate(Game *);
 void game_jump(Game *);
 void game_view_toggle(Game *);   /* вид от первого/третьего лица */
 void game_hurt(Game *, float dmg);
+void game_drone_detonate(Game *);          /* подрыв своего дрона в полёте */
 void game_travel(Game *);                  /* из города на трассу и обратно */
 bool game_on_highway(const Game *);
 void game_spawn_vehicle(Game *, int type); /* поставить машину впереди и сразу сесть */

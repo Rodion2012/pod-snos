@@ -1089,6 +1089,20 @@ void game_drone_drop(Game *g) {
     g->flying[g->nflying++] = (Grenade){{pos[0], pos[1], pos[2]}, {vel[0], vel[1], vel[2]}, 6, false, 0};
     audio_play(S_THROW, 0.9f, 0, 0, 0);
 }
+/* подрыв своего дрона: взрыв там, где он сейчас, дрон пропадает, пилот остаётся у себя */
+void game_drone_detonate(Game *g) {
+    Drone *d = &g->world.drone;
+    if (!g->piloting || !d->on || !d->armed || d->hp <= 0) return;
+    if (g->nflying >= 8) return;
+    if (g->boom_arm <= 0) { g->boom_arm = 1.6f; say(g, "НАЖМИ ЕЩЁ РАЗ — ПОДРЫВ"); return; } /* защита от случайного касания */
+    g->boom_arm = 0;
+    float at[3];
+    if (!drone_center(&g->world, at)) return;
+    if (!drone_self_destruct(&g->world)) return;
+    g->flying[g->nflying++] = (Grenade){{at[0], at[1], at[2]}, {0, 0, 0}, 0, true, 0, false};
+    g->drop_wait = 0.6f;
+    audio_play(S_BOOM, 0.7f, 0, 0, 0);
+}
 /* где упадёт заряд: тот же полёт, что и у гранаты, только заранее */
 bool game_sight(const Game *g, float out[3]) {
     if (!g->piloting || !g->world.drone.on) return false;
@@ -1232,12 +1246,13 @@ static void drone_watch(Game *g, float dt) {
     Drone *d = &w->drone;
     g->msg_time -= dt;
     g->drop_wait -= dt;
+    if (g->boom_arm > 0) g->boom_arm -= dt;
     if (g->uav_alert > 0) g->uav_alert -= dt;
     race_watch(g, dt);
     if (!g->piloting && d->on) memcpy(d->pilot, g->cam.pos, 12);
     if (d->broke) {
         d->broke = false;
-        say(g, d->reason == DR_WATER ? "ДРОН УТОНУЛ" : d->reason == DR_BLAST ? "ДРОН СБИТ ВЗРЫВОМ" : d->reason == DR_SHOT ? "ДРОН СБИТ СОЛДАТАМИ" : "ДРОН РАЗБИТ");
+        say(g, d->reason == DR_WATER ? "ДРОН УТОНУЛ" : d->reason == DR_SELF ? "ДРОН ПОДОРВАН" : d->reason == DR_BLAST ? "ДРОН СБИТ ВЗРЫВОМ" : d->reason == DR_SHOT ? "ДРОН СБИТ СОЛДАТАМИ" : "ДРОН РАЗБИТ");
         if (g->piloting) {
             g->piloting = false;
             g->cam = g->pilot_cam;
@@ -2472,6 +2487,27 @@ int main(void) {
         static uint32_t vbuf[1600 * 720];
         game_draw(g, vbuf, 1600, 720, 1);
         g->veh_open = false;
+    }
+    /* подрыв своего дрона: первое нажатие взводит, второе взрывает; дрон пропадает, пилот цел */
+    {
+        game_load(g, 0);
+        screens_go(g, SCR_PLAY);
+        g->cam = (Camera){{96, GROUND + 5, 60}, 0.0f, 0.0f};
+        for (int i = 0; i < 20; i++) game_update(g, 1.0f / 30);
+        game_drone(g);
+        for (int i = 0; i < 90; i++) game_update(g, 1.0f / 30);
+        CHECK(g->piloting && w->drone.on, "дрон не взлетел для проверки подрыва");
+        float c0[3];
+        bool have = drone_center(w, c0);
+        int before = count_high(w);
+        game_drone_detonate(g);
+        CHECK(g->piloting && w->drone.on, "подрыв сработал с первого нажатия");
+        game_drone_detonate(g);
+        for (int i = 0; i < 20; i++) game_update(g, 1.0f / 30);
+        CHECK(have && !w->drone.on && !g->piloting, "после подрыва дрон остался или пилот в нём");
+        CHECK(g->hp > 0, "пилот пострадал от подрыва дрона");
+        (void)before;
+        printf("подрыв дрона: двойное нажатие, дрон уничтожен, пилот цел\n");
     }
     /* обновления: сравнение версий, разбор ответа GitHub и кнопки в настройках */
     {
