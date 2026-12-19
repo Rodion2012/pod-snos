@@ -320,6 +320,105 @@ static int fogview(void) {
     }
     return 0;
 }
+/* вид от третьего лица: фигурка на улице, в ходьбе и в прыжке */
+static int tpsview(void) {
+    Game *g = game_new(0);
+    int W = 1200, H = 520;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    advance(g, 2.0f);
+    g->tps = true;
+    advance(g, 3.0f);
+    printf("окно (%d,%d) поз %.1f %.1f %.1f дистанция %.1f\n", g->world.ox, g->world.oz, g->cam.pos[0], g->cam.pos[1], g->cam.pos[2], g->tp_dist);
+    for (int k = 0; k < 4; k++) {
+        g->cam.yaw = k * 1.5708f + 0.4f;
+        g->cam.pitch = -0.22f;
+        g->walk_phase = k * 1.3f; g->walk_amp = k == 0 ? 0 : 0.9f;
+        advance(g, 0.6f);
+        char name[16];
+        snprintf(name, sizeof name, "s_t_%d", k);
+        snap(g, name, W, H);
+    }
+    return 0;
+}
+/* сколько стоит сдвиг окна: кадры на маленьком разрешении, чтобы видеть только загрузку мира */
+#include <time.h>
+static double ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; }
+static int shifttime(void) {
+    Game *g = game_new(0);
+    int W = 160, H = 90;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    advance(g, 1.0f);
+    double worst_u = 0, worst_r = 0, sum_r = 0;
+    int shifts = 0, frames = 0;
+    for (int i = 0; i < 160; i++) {
+        int ox = g->world.ox, oz = g->world.oz;
+        g->cam.pos[0] += 7; g->cam.pos[1] = GROUND + 6;
+        double t0 = ms_now();
+        game_update(g, 1.0f / 30);
+        double t1 = ms_now();
+        View v;
+        memset(layer, 0, (size_t)W * H * 4);
+        game_view(g, &v);
+        gpu_shot(&v, layer, W, H, W, H, 90, 16, big);
+        double t2 = ms_now();
+        bool shifted = ox != g->world.ox || oz != g->world.oz;
+        if (shifted) {
+            shifts++;
+            printf("сдвиг: обновление %.1f мс, кадр %.1f мс\n", t1 - t0, t2 - t1);
+        } else if (i > 3) { sum_r += t2 - t1; frames++; }
+        if (t1 - t0 > worst_u) worst_u = t1 - t0;
+        if (t2 - t1 > worst_r) worst_r = t2 - t1;
+    }
+    printf("сдвигов %d, обычный кадр %.1f мс, худшее обновление %.1f мс, худший кадр %.1f мс\n", shifts, frames ? sum_r / frames : 0, worst_u, worst_r);
+    return 0;
+}
+/* текстура по кругу: после сдвигов картинка такая же, как при полной перезаписи мира */
+static double pixdiff(const uint32_t *a, const uint32_t *b, int n) {
+    double s = 0;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < 3; k++) s += abs((int)((a[i] >> (8 * k)) & 255) - (int)((b[i] >> (8 * k)) & 255));
+    return s / n / 3;
+}
+static int wrapcheck(void) {
+    Game *g = game_new(0);
+    int W = 480, H = 270, fails = 0;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    static uint32_t A1[480 * 270], A2[480 * 270], B[480 * 270];
+    const float route[8][2] = {{140, 150}, {300, 150}, {420, 150}, {420, 280}, {420, 330}, {300, 330}, {150, 330}, {150, 150}};
+    for (int i = 0; i < 8; i++) {
+        g->cam.pos[0] = route[i][0]; g->cam.pos[1] = GROUND + 6; g->cam.pos[2] = route[i][1];
+        advance(g, 0.3f);
+        for (int k = 0; k < 2; k++) {
+            g->cam = (Camera){{g->cam.pos[0], 52, g->cam.pos[2]}, k * 3.1f + 0.5f, -0.3f};
+            View v;
+            game_view(g, &v);
+            v.cam = g->cam; v.figure = false;
+            memset(layer, 0, (size_t)W * H * 4);
+            gpu_reset_history();
+            gpu_shot(&v, layer, W, H, W, H, 270, 16, A1);
+            gpu_reset_history();
+            gpu_shot(&v, layer, W, H, W, H, 270, 16, A2);
+            gpu_force_upload();
+            gpu_reset_history();
+            gpu_shot(&v, layer, W, H, W, H, 270, 16, B);
+            double noise = pixdiff(A1, A2, W * H), real = pixdiff(A1, B, W * H);
+            printf("окно (%d,%d) вид %d: шум %.2f, отличие от полной записи %.2f\n", g->world.ox, g->world.oz, k, noise, real);
+            if (real > noise * 1.6 + 0.5) { fails++; char nm[16]; snprintf(nm, sizeof nm, "s_w_%d_%d", i, k); write_ppm(nm, A1, W, H); }
+        }
+        g->cam.pos[1] = GROUND + 6;
+    }
+    printf("проверка текстуры по кругу: %s\n", fails ? "ЕСТЬ РАЗЛИЧИЯ" : "картинки совпадают");
+    return fails != 0;
+}
 static int drive(void) {
     Game *g = game_new(0);
     int W = 1560, H = 720;
@@ -382,6 +481,9 @@ int main(int argc, char **argv) {
     if (argc > 1 && !__builtin_strcmp(argv[1], "drive")) return drive();
     if (argc > 1 && !__builtin_strcmp(argv[1], "city")) return city();
     if (argc > 1 && !__builtin_strcmp(argv[1], "fog")) return fogview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "tps")) return tpsview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "wrapcheck")) return wrapcheck();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "shifttime")) return shifttime();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drone")) return drone();
     if (argc > 1 && !__builtin_strcmp(argv[1], "thumbs")) return thumbs();
     World *w = calloc(1, sizeof *w);

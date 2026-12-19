@@ -95,25 +95,37 @@ static void load_voxels(World *w, const Chunk *c, int bx, int bz) {
     for (int k = 0; k + 2 < c->len && pos < total; k += 3) {
         uint8_t m = c->rle[k];
         long run = c->rle[k + 1] | (c->rle[k + 2] << 8);
-        for (; run > 0 && pos < total; run--, pos++) {
+        while (run > 0 && pos < total) {
             int x = (int)(pos % CH), z = (int)(pos / CH % CH), y = (int)(pos / (CH * CH));
-            w->v[IDX(bx + x, y, bz + z)] = m;
+            long n = CH - x < run ? CH - x : run;
+            if (pos + n > total) n = total - pos;
+            memset(&w->v[IDX(bx + x, y, bz + z)], m, (size_t)n);
+            pos += n;
+            run -= n;
         }
     }
 }
 
-/* ---- сдвиг массива окна: new(x, z) = old(x + sx, z + sz) ---- */
-static void shift_array(uint8_t *a, int sx, int sz) {
+/* ---- сдвиг массива окна: new(x, z) = old(x + sx, z + sz) ----
+   По x двигаем слой целиком одним куском: в освобождённых столбцах окажется чужое, но туда тут же загружается новый кусок.
+   Для воды такие столбцы и строки обнуляем сами. */
+static void shift_array(uint8_t *a, int sx, int sz, bool zero) {
     for (int y = 0; y < SY; y++) {
         uint8_t *L = a + (size_t)y * SX * SZ;
-        if (sz > 0) memmove(L, L + (size_t)sz * SX, (size_t)(SZ - sz) * SX);
-        else if (sz < 0) memmove(L + (size_t)(-sz) * SX, L, (size_t)(SZ + sz) * SX);
-        if (sx)
-            for (int z = 0; z < SZ; z++) {
-                uint8_t *row = L + (size_t)z * SX;
-                if (sx > 0) memmove(row, row + sx, SX - sx);
-                else memmove(row - sx, row, SX + sx);
-            }
+        if (sz > 0) {
+            memmove(L, L + (size_t)sz * SX, (size_t)(SZ - sz) * SX);
+            if (zero) memset(L + (size_t)(SZ - sz) * SX, 0, (size_t)sz * SX);
+        } else if (sz < 0) {
+            memmove(L + (size_t)(-sz) * SX, L, (size_t)(SZ + sz) * SX);
+            if (zero) memset(L, 0, (size_t)(-sz) * SX);
+        }
+        if (sx > 0) {
+            memmove(L, L + sx, (size_t)SX * SZ - (size_t)sx);
+            if (zero) for (int z = 0; z < SZ; z++) memset(L + (size_t)z * SX + SX - sx, 0, (size_t)sx);
+        } else if (sx < 0) {
+            memmove(L - sx, L, (size_t)SX * SZ + (size_t)sx);
+            if (zero) for (int z = 0; z < SZ; z++) memset(L + (size_t)z * SX, 0, (size_t)(-sx));
+        }
     }
 }
 
@@ -302,9 +314,9 @@ bool stream_shift(World *w, int dcx, int dcz) {
         }
     /* 2. сдвиг данных */
     int sx = dcx * CH, sz = dcz * CH;
-    shift_array(w->v, sx, sz);
+    shift_array(w->v, sx, sz, false);
     if (w->nwet) {
-        shift_array(w->water, sx, sz);
+        shift_array(w->water, sx, sz, true);
         water_rebuild(w);
     }
     /* 3. сущности */

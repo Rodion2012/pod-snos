@@ -9,7 +9,7 @@
 #define BZ (SZ / 4)
 #define MAX_PARTICLES (MAX_DEBRIS + MAX_SMOKE + 8)
 
-enum { P_SCENE, P_TEMPORAL, P_SMOOTH, P_COMPOSE, P_TAA, P_COPY, P_PARTICLE, P_DOWN, P_BLUR, P_FINAL, PROGRAMS };
+enum { P_SCENE, P_TEMPORAL, P_SMOOTH, P_COMPOSE, P_TAA, P_COPY, P_PARTICLE, P_DOWN, P_BLUR, P_FINAL, P_FIGURE, PROGRAMS };
 
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 
@@ -43,6 +43,7 @@ static struct {
     GLuint particle_vao, particle_vbo;
     uint8_t shadow[VOL], wet_shadow[VOL], occupied[BX * BY * BZ];
     bool have_shadow, had_water;
+    int wrap[2]; /* где окно мира в текстуре */
     int top;
     int which, frame;
     bool history;
@@ -214,7 +215,7 @@ int gpu_init(void) {
     if (!has_extension("GL_EXT_color_buffer_float") && !has_extension("GL_EXT_color_buffer_half_float")) { gpu_shutdown(); return 5; }
     const char *sources[PROGRAMS][2] = {
         {screen_vs, scene_fs}, {screen_vs, temporal_fs}, {screen_vs, smooth_fs}, {screen_vs, compose_fs}, {screen_vs, taa_fs},
-        {screen_vs, copy_fs}, {particle_vs, particle_fs}, {screen_vs, down_fs}, {screen_vs, blur_fs}, {screen_vs, final_fs}};
+        {screen_vs, copy_fs}, {particle_vs, particle_fs}, {screen_vs, down_fs}, {screen_vs, blur_fs}, {screen_vs, final_fs}, {screen_vs, figure_fs}};
     for (int i = 0; i < PROGRAMS; i++) {
         G.program[i] = link_program(sources[i][0], sources[i][1]);
         if (!G.program[i]) { gpu_shutdown(); return 10 + i; }
@@ -311,51 +312,86 @@ bool gpu_size(int *w, int *h) {
 }
 
 /* ---------- мир ---------- */
-/* в видеопамять уходят только изменившиеся слои */
+/* в видеопамять уходят только изменившиеся куски слоёв.
+   Текстура мира лежит «по кругу»: клетка окна (x, z) хранится в ((x + wx) mod SX, (z + wz) mod SZ). Когда окно сдвигается на кусок,
+   старые клетки остаются на месте, и переписывается только новая полоса, а не весь мир. */
+#define SEG 128
 static void upload_world(const World *w) {
-    bool band[BY] = {0};
     glActiveTexture(0x84C0 + 15);
     glBindTexture(0x806F, G.vox);
     int top = w->top < SY ? w->top : SY;
     if (top > G.top) G.top = top;
     bool water = w->nwet > 0 || G.had_water; /* без воды сравнивать нечего */
     G.had_water = w->nwet > 0;
+    int offx = ((w->ox % SX) + SX) % SX, offz = ((w->oz % SZ) + SZ) % SZ;
+    G.wrap[0] = offx;
+    G.wrap[1] = offz;
     static uint8_t mix[SX * SZ];
+    int segs = SX / SEG, bs0[BY], bs1[BY], bz0[BY], bz1[BY];
+    for (int b = 0; b < BY; b++) { bs0[b] = segs; bs1[b] = -1; bz0[b] = SZ; bz1[b] = -1; }
+    glPixelStorei(0x0CF2 /* UNPACK_ROW_LENGTH */, SX);
     for (int y = 0; y < (G.have_shadow ? G.top : SY); y++) {
-        const uint8_t *layer = &w->v[(size_t)y * SX * SZ];
-        const uint8_t *wet = &w->water[(size_t)y * SX * SZ];
+        const uint8_t *layer = &w->v[(size_t)y * SX * SZ], *wet = &w->water[(size_t)y * SX * SZ];
         uint8_t *old = &G.shadow[(size_t)y * SX * SZ], *old_wet = &G.wet_shadow[(size_t)y * SX * SZ];
-        int first = 0, last = SZ - 1;
-        if (G.have_shadow) { /* ищем изменённые строки */
-#define SAME(r) (!memcmp(layer + (r) * SX, old + (r) * SX, SX) && (!water || !memcmp(wet + (r) * SX, old_wet + (r) * SX, SX)))
-            while (first < SZ && SAME(first)) first++;
-            if (first == SZ) continue;
-            while (SAME(last)) last--;
+        int s0 = segs, s1 = -1, first = SZ, last = -1;
+        for (int tz = 0; tz < SZ; tz++) {
+            int z = tz - offz;
+            if (z < 0) z += SZ;
+            for (int s = 0; s < segs; s++) {
+                int x = s * SEG - offx;
+                if (x < 0) x += SX;
+                const uint8_t *src = layer + (size_t)z * SX + x, *sw = wet + (size_t)z * SX + x;
+                uint8_t *dst = old + (size_t)tz * SX + s * SEG, *dw = old_wet + (size_t)tz * SX + s * SEG;
+                if (G.have_shadow && !memcmp(src, dst, SEG) && (!water || !memcmp(sw, dw, SEG))) continue;
+                memcpy(dst, src, SEG);
+                memcpy(dw, sw, SEG);
+                if (s < s0) s0 = s;
+                if (s > s1) s1 = s;
+                if (tz < first) first = tz;
+                if (tz > last) last = tz;
+            }
         }
-        size_t from = (size_t)first * SX, rows = (size_t)(last - first + 1);
-        memcpy(old + from, layer + from, rows * SX);
-        memcpy(old_wet + from, wet + from, rows * SX);
+        if (last < 0) continue;
         /* в текстуре в одной клетке и кубики, и вода (64 + уровень) */
-        for (size_t i = from; i < from + rows * SX; i++) mix[i] = layer[i] ? layer[i] : wet[i] ? (uint8_t)(64 + wet[i]) : 0;
-        glTexSubImage3D(0x806F, 0, 0, first, y, SX, (GLsizei)rows, 1, 0x8D94 /* RED_INTEGER */, 0x1401, mix + from);
-        band[y / 4] = true;
+        for (int tz = first; tz <= last; tz++)
+            for (int tx = s0 * SEG; tx < (s1 + 1) * SEG; tx++) {
+                size_t i = (size_t)tz * SX + tx;
+                mix[i] = old[i] ? old[i] : old_wet[i] ? (uint8_t)(64 + old_wet[i]) : 0;
+            }
+        glTexSubImage3D(0x806F, 0, s0 * SEG, first, y, (s1 - s0 + 1) * SEG, last - first + 1, 1, 0x8D94 /* RED_INTEGER */, 0x1401,
+                        mix + (size_t)first * SX + s0 * SEG);
+        int b = y / 4;
+        if (s0 < bs0[b]) bs0[b] = s0;
+        if (s1 > bs1[b]) bs1[b] = s1;
+        if (first < bz0[b]) bz0[b] = first;
+        if (last > bz1[b]) bz1[b] = last;
     }
     G.have_shadow = true;
+    /* карта занятых блоков 4x4x4: пересчитываем только там, где что-то менялось */
     glBindTexture(0x806F, G.occ);
-    for (int by = 0; by < BY; by++) {
-        if (!band[by]) continue;
-        uint8_t *o = &G.occupied[(size_t)by * BX * BZ];
-        memset(o, 0, BX * BZ);
-        for (int y = by * 4; y < by * 4 + 4; y++)
-            for (int z = 0; z < SZ; z++) {
-                const uint8_t *row = &w->v[IDX(0, y, z)], *wet = &w->water[IDX(0, y, z)];
-                uint8_t *out = &o[z / 4 * BX];
-                for (int x = 0; x < SX; x++) out[x / 4] |= row[x] | wet[x];
+    glPixelStorei(0x0CF2, BX);
+    for (int b = 0; b < BY; b++) {
+        if (bs1[b] < 0) continue;
+        uint8_t *o = &G.occupied[(size_t)b * BX * BZ];
+        int xb0 = bs0[b] * SEG / 4, xb1 = (bs1[b] + 1) * SEG / 4 - 1, zb0 = bz0[b] / 4, zb1 = bz1[b] / 4;
+        for (int bz = zb0; bz <= zb1; bz++)
+            for (int bx = xb0; bx <= xb1; bx++) {
+                uint8_t any = 0;
+                for (int yy = b * 4; yy < b * 4 + 4; yy++)
+                    for (int dz = 0; dz < 4; dz++) {
+                        size_t i = (size_t)yy * SX * SZ + (size_t)(bz * 4 + dz) * SX + bx * 4;
+                        any |= G.shadow[i] | G.shadow[i + 1] | G.shadow[i + 2] | G.shadow[i + 3] | G.wet_shadow[i] | G.wet_shadow[i + 1]
+                               | G.wet_shadow[i + 2] | G.wet_shadow[i + 3];
+                    }
+                o[(size_t)bz * BX + bx] = any != 0;
             }
-        for (int i = 0; i < BX * BZ; i++) o[i] = o[i] != 0;
-        glTexSubImage3D(0x806F, 0, 0, 0, by, BX, BZ, 1, 0x8D94, 0x1401, o);
+        glTexSubImage3D(0x806F, 0, xb0, zb0, b, xb1 - xb0 + 1, zb1 - zb0 + 1, 1, 0x8D94, 0x1401, o + (size_t)zb0 * BX + xb0);
     }
+    glPixelStorei(0x0CF2, 0);
 }
+
+/* для проверок: следующий кадр записывает весь мир заново */
+void gpu_force_upload(void) { G.have_shadow = false; }
 
 /* ---------- кадр ---------- */
 static void use(int program) { glUseProgram(G.program[program]); }
@@ -594,6 +630,7 @@ static void render_view(const View *v, int sw, int sh, GLuint output, float dt) 
     bind(P_SCENE, "uOcc", 1, 0x806F, G.occ);
     camera_uniforms(P_SCENE, v, f, rk, uk, jitter);
     set3(P_SCENE, "uSun", sun);
+    glUniform2f(at(P_SCENE, "uWrap"), (float)G.wrap[0], (float)G.wrap[1]);
     glUniform1i(at(P_SCENE, "uGround"), w->ground);
     glUniform1i(at(P_SCENE, "uFrame"), G.frame);
     glUniform1i(at(P_SCENE, "uRays"), v->rays);
@@ -670,6 +707,24 @@ static void render_view(const View *v, int sw, int sh, GLuint output, float dt) 
     use(P_COPY);
     bind(P_COPY, "uColor", 0, 0x0DE1, G.taa[now].tex);
     full_screen();
+
+    if (v->figure) { /* игрок от третьего лица: рисуем поверх готовой картинки, расстояние берём из неё же */
+        use(P_FIGURE);
+        bind(P_FIGURE, "uScene", 0, 0x0DE1, G.taa[now].tex);
+        const float nojit[2] = {0, 0};
+        camera_uniforms(P_FIGURE, v, f, rk, uk, nojit);
+        set3(P_FIGURE, "uFeet", v->fig_pos);
+        set3(P_FIGURE, "uSide", v->fig_side);
+        set3(P_FIGURE, "uAhead", v->fig_ahead);
+        set3(P_FIGURE, "uSun", sun);
+        glUniform1f(at(P_FIGURE, "uSwing"), v->fig_swing);
+        glEnable(0x0BE2);
+        glBlendFunc(1, 0x0303);
+        glColorMask(1, 1, 1, 0);
+        full_screen();
+        glColorMask(1, 1, 1, 1);
+        glDisable(0x0BE2);
+    }
 
     static float list[MAX_PARTICLES][9];
     int np = particles(v, f, list);

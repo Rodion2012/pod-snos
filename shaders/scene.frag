@@ -4,6 +4,13 @@ layout(location = 2) out vec4 oExtra;   /* то, что прибавляется
 
 const ivec3 SIZE = ivec3(512, 64, 384); /* как SX, SY, SZ в core.h */
 uniform usampler3D uVox, uOcc;
+uniform vec2 uWrap; /* где окно мира лежит в текстуре: сдвиг по x и z, кратный 128; текстура по кругу */
+ivec3 vt(ivec3 c) {
+    int x = (c.x + int(uWrap.x)) & 511;
+    int z = c.z + int(uWrap.y);
+    if (z >= 384) z -= 384;
+    return ivec3(x, z, c.y);
+}
 uniform vec3 uCam, uF, uR, uU, uSun;
 uniform vec2 uRes, uJitter;
 uniform int uGround, uFrame, uRays, uNumLamps, uNumFlash;
@@ -43,7 +50,7 @@ float noise(vec2 p) {
 
 uint vox(ivec3 c) {
     if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= SIZE.x || c.y >= SIZE.y || c.z >= SIZE.z) return 0u;
-    uint m = texelFetch(uVox, c.xzy, 0).r;
+    uint m = texelFetch(uVox, vt(c), 0).r;
     return m >= 64u ? 0u : m; /* вода не заслоняет */
 }
 /* что луч прошёл по воде: где вошёл, через какую грань и сколько в ней */
@@ -51,7 +58,7 @@ float gWater, gWaterLen;
 int gWaterAxis;
 void wade(ivec3 c, uint m, vec3 ro, vec3 rd, float face, float leave, int axis) {
     float level = float(m - 64u) / 8.0;
-    if (level < 1.0 && c.y + 1 < SIZE.y && texelFetch(uVox, ivec3(c.x, c.z, c.y + 1), 0).r >= 64u) level = 1.0;
+    if (level < 1.0 && c.y + 1 < SIZE.y && texelFetch(uVox, vt(ivec3(c.x, c.y + 1, c.z)), 0).r >= 64u) level = 1.0;
     float top = float(c.y) + level, start = face;
     int side = axis;
     if (ro.y + rd.y * face > top + 0.001) {
@@ -131,10 +138,10 @@ Hit world_trace(vec3 ro, vec3 rd, float tmax, bool thru) {
         ivec3 c = ivec3(floor(ro + rd * t));
         if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= SIZE.x || c.y >= SIZE.y || c.z >= SIZE.z) break;
         vec3 far;
-        if (texelFetch(uOcc, c.xzy >> 2, 0).r == 0u) {
+        if (texelFetch(uOcc, vt(c) >> 2, 0).r == 0u) {
             far = ((vec3(c >> 2) + pos) * 4.0 - ro) * inv;
         } else {
-            uint m = texelFetch(uVox, c.xzy, 0).r;
+            uint m = texelFetch(uVox, vt(c), 0).r;
             far = (vec3(c) + pos - ro) * inv;
             if (m >= 64u) wade(c, m, ro, rd, face, min(far.x, min(far.y, far.z)), axis);
             else if (m != 0u && !(thru && m == GLASS)) return world_hit(face, c, axis, m, rd);
@@ -540,7 +547,7 @@ void main() {
     vec3 albedo = pow(clamp(alb, 0.0, 1.0), vec3(2.2)) * tint;
     if (sunk) { /* блики только там, где поверхность сама в воде, а не выше неё */
         ivec3 wet = clamp(ivec3(floor(p - rd * 0.05)), ivec3(0), SIZE - 1);
-        sunk = texelFetch(uVox, wet.xzy, 0).r >= 64u;
+        sunk = texelFetch(uVox, vt(wet), 0).r >= 64u;
     }
     if (sunk) { /* солнечные блики на дне */
         float c1 = noise(p.xz * 1.1 + p.y + uTime * vec2(0.8, 0.5)), c2 = noise(p.xz * 1.4 - uTime * vec2(0.6, 0.9));

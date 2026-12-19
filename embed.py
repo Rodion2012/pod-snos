@@ -8,6 +8,7 @@ parts = {
     "compose_fs": ["camera.glsl", "compose.frag"], "taa_fs": ["camera.glsl", "taa.frag"],
     "copy_fs": ["copy.frag"], "particle_vs": ["particle.vert"], "particle_fs": ["particle.frag"],
     "down_fs": ["down.frag"], "blur_fs": ["blur.frag"], "final_fs": ["final.frag"],
+    "figure_fs": ["camera.glsl", "figure.frag"],
 }
 out = []
 for name, files in parts.items():

@@ -5,7 +5,7 @@
 #include "thumbs.h"
 #include "gun.h"
 
-#define VERSION "0.14"
+#define VERSION "0.15"
 #define ACCENT 0xFFB22E
 #define ACCENT2 0xFF7A1A
 #define INK 0x0E1116
@@ -15,7 +15,7 @@
 
 enum {
     B_NONE, B_USE /* = 1, на это опирается game_update */, B_JUMP, B_SLOW, B_PAUSE, B_DETONATE, B_HAMMER, B_GRENADE, B_DYNAMITE, B_LAUNCHER, B_SALVO, B_SHAHED, B_UAVCAM, B_CAR,
-    B_DRONE, B_DMODE, B_DROP, B_RTH, B_GIMBAL, B_RATES, B_RACE, B_FLIP,
+    B_DRONE, B_DMODE, B_DROP, B_RTH, B_GIMBAL, B_RATES, B_RACE, B_FLIP, B_VIEW,
     B_PLAY, B_MAPS, B_SETTINGS, B_RESUME, B_RESTART, B_TO_MENU, B_NEXT, B_BACK,
     B_CARD = 40, B_SET = 64 /* + строка * 8 + вариант */
 };
@@ -67,10 +67,11 @@ int screens_layout(const Game *g, Btn out[24]) {
     }
     case SCR_PAUSE: {
         float x = W / 2 - 34 * u;
-        n = add(out, n, B_RESUME, x, 30 * u, 68 * u, 13 * u);
-        n = add(out, n, B_RESTART, x, 46 * u, 68 * u, 11 * u);
-        n = add(out, n, B_SETTINGS, x, 60 * u, 68 * u, 11 * u);
-        n = add(out, n, B_TO_MENU, x, 74 * u, 68 * u, 11 * u);
+        n = add(out, n, B_RESUME, x, 26 * u, 68 * u, 12.5f * u);
+        n = add(out, n, B_RESTART, x, 41 * u, 68 * u, 10.5f * u);
+        n = add(out, n, B_SETTINGS, x, 53.5f * u, 68 * u, 10.5f * u);
+        n = add(out, n, B_SLOW, x, 66 * u, 68 * u, 10.5f * u);
+        n = add(out, n, B_TO_MENU, x, 78.5f * u, 68 * u, 10.5f * u);
         break;
     }
     case SCR_PLAY:
@@ -81,16 +82,14 @@ int screens_layout(const Game *g, Btn out[24]) {
             break;
         }
         if (g->uav_view) { /* вид с борта шахеда: только пауза, замедление и возврат к себе */
-            n = circle_button(out, n, B_UAVCAM, W - 42 * u, 10 * u, 6.5f * u);
+            n = circle_button(out, n, B_UAVCAM, W - 26 * u, 10 * u, 6.5f * u);
             n = circle_button(out, n, B_PAUSE, W - 10 * u, 10 * u, 6.5f * u);
-            n = circle_button(out, n, B_SLOW, W - 26 * u, 10 * u, 6.5f * u);
             break;
         }
         if (g->piloting) {
-            n = circle_button(out, n, B_DRONE, W - 42 * u, 10 * u, 6.5f * u);
-            n = circle_button(out, n, B_DMODE, W - 58 * u, 10 * u, 6.5f * u);
+            n = circle_button(out, n, B_DRONE, W - 26 * u, 10 * u, 6.5f * u);
+            n = circle_button(out, n, B_DMODE, W - 42 * u, 10 * u, 6.5f * u);
             n = circle_button(out, n, B_PAUSE, W - 10 * u, 10 * u, 6.5f * u);
-            n = circle_button(out, n, B_SLOW, W - 26 * u, 10 * u, 6.5f * u);
             n = circle_button(out, n, B_RTH, W - 13 * u, 29 * u, 7.2f * u);
             n = circle_button(out, n, B_GIMBAL, W - 29 * u, 29 * u, 6.5f * u);
             n = circle_button(out, n, B_DROP, W - 13 * u, 52 * u, 9.5f * u);
@@ -103,17 +102,20 @@ int screens_layout(const Game *g, Btn out[24]) {
             n = circle_button(out, n, B_CAR, W - 20 * u, 62 * u, 10.5f * u);
             n = circle_button(out, n, B_JUMP, W - 22 * u, 85 * u, 11 * u);
             n = circle_button(out, n, B_PAUSE, W - 10 * u, 10 * u, 6.5f * u);
-            n = circle_button(out, n, B_SLOW, W - 26 * u, 10 * u, 6.5f * u);
             break;
         }
         n = circle_button(out, n, B_USE, W - 20 * u, 73 * u, 12.5f * u);
         n = circle_button(out, n, B_JUMP, W - 46 * u, 85 * u, 9 * u);
         if (g->near_car) n = circle_button(out, n, B_CAR, W - 43 * u, 66 * u, 9 * u);
         n = circle_button(out, n, B_PAUSE, W - 10 * u, 10 * u, 6.5f * u);
-        n = circle_button(out, n, B_SLOW, W - 26 * u, 10 * u, 6.5f * u);
-        n = circle_button(out, n, B_DRONE, W - 42 * u, 10 * u, 6.5f * u);
+        n = circle_button(out, n, B_DRONE, W - 26 * u, 10 * u, 6.5f * u);
+        n = circle_button(out, n, B_VIEW, W - 42 * u, 10 * u, 6.5f * u);
         if (g->uav_eta > 0) n = circle_button(out, n, B_UAVCAM, W - 58 * u, 10 * u, 6.5f * u);
-        for (int k = 0; k < TOOLS; k++) n = add(out, n, B_HAMMER + k, W - 98.5f * u + k * 15.5f * u, 41 * u, 14 * u, 14 * u);
+        /* оружие по краям: три слева, три справа; пальцы лежат на краях, середина экрана свободна */
+        for (int k = 0; k < TOOLS; k++) {
+            bool left = k < 3;
+            n = add(out, n, B_HAMMER + k, left ? 2 * u : W - 14.5f * u, (left ? 33 : 21) * u + (k % 3) * 14.2f * u, 12.5f * u, 13 * u);
+        }
         if (g->nplaced) n = circle_button(out, n, B_DETONATE, W - 63 * u, 82 * u, 8.5f * u);
         break;
     }
@@ -164,6 +166,7 @@ static void activate(Game *g, int b) {
         screens_go(g, SCR_SETTINGS);
         break;
     case B_RESUME: screens_go(g, SCR_PLAY); break;
+    case B_SLOW: game_toggle_slow(g); break;
     case B_RESTART: start_level(g, g->level); break;
     case B_TO_MENU: to_menu(g); break;
     case B_NEXT: start_level(g, (g->level + 1) % LEVELS); break;
@@ -203,6 +206,7 @@ static void press(Game *g, int b) {
     case B_UAVCAM: game_uav_view(g); break;
     case B_RACE: game_race(g); break;
     case B_FLIP: game_drone_flip(g); break;
+    case B_VIEW: game_view_toggle(g); break;
     case B_HAMMER: case B_GRENADE: case B_DYNAMITE: case B_LAUNCHER: case B_SALVO: case B_SHAHED:
         g->tool = b - B_HAMMER;
         audio_play(S_CLICK, 0.8f, 0, 0, 0);
@@ -387,6 +391,7 @@ static void draw_pause(Canvas c, const Game *g, const Btn *b, int n) {
     button(c, g, find(b, n, B_RESUME), "ПРОДОЛЖИТЬ", true, 0, 1);
     button(c, g, find(b, n, B_RESTART), "ЗАНОВО", false, 0, 1);
     button(c, g, find(b, n, B_SETTINGS), "НАСТРОЙКИ", false, 0, 1);
+    button(c, g, find(b, n, B_SLOW), g->slow ? "ЗАМЕДЛЕНИЕ: ВКЛ" : "ЗАМЕДЛЕНИЕ: ВЫКЛ", false, 0, 1);
     button(c, g, find(b, n, B_TO_MENU), "В МЕНЮ", false, 0, 1);
 }
 
@@ -477,14 +482,7 @@ static void pause_slow(Canvas c, const Game *g, const Btn *b, int n) {
     round_button(c, g, k, INK, 0.55f, 0xFFFFFF);
     float x = k->x + k->w / 2, y = k->y + k->h / 2;
     for (int i = -1; i <= 1; i += 2) ui_rect(c, x + i * 1.4f * u - 0.75f * u, y - 2.6f * u, 1.5f * u, 5.2f * u, 0.5f * u, 0xFFFFFF, 0xFFFFFF, 0.95f);
-    k = find(b, n, B_SLOW);
-    round_button(c, g, k, g->slow ? 0x1E6FD0 : INK, g->slow ? 0.8f : 0.55f, g->slow ? 0x9FD0FF : 0xFFFFFF);
-    x = k->x + k->w / 2;
-    y = k->y + k->h / 2;
-    ui_ring(c, x, y, 3.3f * u, 0.6f * u, 0xFFFFFF, 0.95f);
-    ui_line(c, x, y, x, y - 2.3f * u, 0.55f * u, 0xFFFFFF, 0.95f);
-    ui_line(c, x, y, x + 1.7f * u, y + 0.6f * u, 0.55f * u, 0xFFFFFF, 0.95f);
-    if (g->slow) ui_text(c, x, y + 10 * u, 2.2f * u, 1, 0x9FD0FF, 1, "замедление");
+    if (g->slow) ui_text(c, c.w - 10 * u, 20 * u, 2.2f * u, 1, 0x9FD0FF, 1, "замедление");
 }
 
 /* за рулём: прочность, скорость, выход и ручник */
@@ -843,7 +841,7 @@ static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
         return;
     }
     /* гранатомёт в руках: выезжает снизу и отскакивает при выстреле */
-    if (g->tool == LAUNCHER) {
+    if (g->tool == LAUNCHER && !g->tps) {
         float k = H / 720.0f, down = (1 - ease(g->raise)) * 30 * u, kick = g->recoil * g->recoil;
         ui_sprite(c, W / 2 + GUN_X * k + kick * 3.5f * u, GUN_Y * k + down + kick * 6 * u, k, GUN, GUN_W, GUN_H);
     }
@@ -936,6 +934,22 @@ static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
         icon_drone(c, x, y - 1.2f * u, 3.4f * u, 0xFFFFFF);
         ui_text(c, x, y + 4.4f * u, 1.9f * u, 1, 0xFFFFFF, 1, g->world.drone.on ? "ДРОН" : "ДРОН+");
     }
+    if ((k = find(b, n, B_VIEW))) {
+        round_button(c, g, k, g->tps ? 0x2A5E86 : INK, g->tps ? 0.8f : 0.55f, g->tps ? 0xA8D8FF : 0xFFFFFF);
+        x = k->x + k->w / 2;
+        y = k->y + k->h / 2;
+        if (g->tps) { /* человечек */
+            ui_circle(c, x, y - 3.0f * u, 1.5f * u, 0xFFFFFF, 1);
+            ui_rect(c, x - 1.7f * u, y - 1.1f * u, 3.4f * u, 3.4f * u, 0.7f * u, 0xFFFFFF, 0xFFFFFF, 1);
+            ui_rect(c, x - 1.7f * u, y + 2.4f * u, 1.4f * u, 2.2f * u, 0.4f * u, 0xFFFFFF, 0xFFFFFF, 1);
+            ui_rect(c, x + 0.3f * u, y + 2.4f * u, 1.4f * u, 2.2f * u, 0.4f * u, 0xFFFFFF, 0xFFFFFF, 1);
+        } else { /* глаз */
+            ui_ring(c, x, y - 0.4f * u, 3.2f * u, 0.6f * u, 0xFFFFFF, 1);
+            ui_circle(c, x, y - 0.4f * u, 1.3f * u, 0xFFFFFF, 1);
+            ui_text(c, x, y + 4.6f * u, 1.7f * u, 1, 0xFFFFFF, 1, "1 ЛИЦО");
+        }
+        if (g->tps) ui_text(c, x, y + 5.4f * u, 1.7f * u, 1, 0xFFFFFF, 1, "3 ЛИЦО");
+    }
     if ((k = find(b, n, B_CAR))) {
         round_button(c, g, k, 0x1E6FD0, 0.8f, 0x9FD0FF);
         x = k->x + k->w / 2;
@@ -944,6 +958,20 @@ static void draw_play(Canvas c, const Game *g, const Btn *b, int n) {
         ui_text(c, x, y + 4.8f * u, 2.1f * u, 1, 0xFFFFFF, 1, "СЕСТЬ");
     }
     stick_draw(c, g);
+    {   /* здоровье */
+        float f = clampf(g->hp / PLAYER_HP, 0, 1), bw = 34 * u, bx = W / 2 - bw / 2, by = 91.5f * u;
+        uint32_t col = f > 0.5f ? 0x59D36B : f > 0.25f ? 0xF2B43A : RED;
+        ui_rect(c, bx - 1.2f * u, by - 1.2f * u, bw + 2.4f * u, 4.6f * u, 2.3f * u, PANEL, INK, 0.72f);
+        if (f > 0.01f) ui_rect(c, bx, by, bw * f > 2.2f * u ? bw * f : 2.2f * u, 2.2f * u, 1.1f * u, col, col, 1);
+        snprintf(text, sizeof text, "%d", (int)ceilf(g->hp));
+        ui_text(c, bx + bw + 3 * u, by + 1.1f * u, 2.6f * u, 0, 0xFFFFFF, 1, text);
+        ui_text(c, bx - 3 * u, by + 1.1f * u, 2.2f * u, 2, SOFT, 1, "HP");
+    }
+    if (g->hurt > 0) ui_rect(c, 0, 0, W, H, 0, RED, RED, 0.3f * g->hurt);
+    if (g->hp <= 0) {
+        ui_rect(c, 0, 0, W, H, 0, 0x300000, 0x300000, 0.6f * clampf(g->dead_time * 2, 0, 1));
+        ui_text(c, W / 2, H / 2, 6 * u, 1, 0xFFFFFF, clampf(g->dead_time * 2, 0, 1), "ВЫ ПОТЕРЯЛИ СОЗНАНИЕ");
+    }
     if (g->time_in < 6) ui_text(c, W / 2, 30 * u, 2.6f * u, 1, 0xFFFFFF, clampf((6 - g->time_in) * 1.5f, 0, 1), "Слева — ходить, справа — смотреть");
 }
 
@@ -977,7 +1005,7 @@ uint32_t game_hud_stamp(Game *g, int w, int h) {
     if (g->driving) {
         const Car *car = &g->world.car[g->driving - 1];
         MIX((int)(fabsf(car->speed) * 1.3f)); MIX((int)car->hp); MIX(car->flooded > 0.7f);
-    } MIX(g->rockets); MIX(g->salvos); MIX(g->uav_view); MIX((int)(g->uav_range)); MIX(g->shaheds); MIX(bots_alive(&g->world)); MIX(g->shot_down); MIX(g->uav_alert > 0); MIX((int)(g->clock * 4)); MIX((int)(g->uav_eta * 10)); MIX(g->world.drone.on && g->world.drone.armed); MIX((int)(g->recoil * 40)); MIX((int)(g->raise * 40)); MIX(g->slow); MIX(g->percent); MIX((int)g->time); MIX(g->hit_mark > 0);
+    } MIX(g->rockets); MIX(g->salvos); MIX(g->uav_view); MIX((int)(g->uav_range)); MIX(g->shaheds); MIX(bots_alive(&g->world)); MIX(g->shot_down); MIX(g->uav_alert > 0); MIX((int)(g->clock * 4)); MIX((int)(g->uav_eta * 10)); MIX(g->world.drone.on && g->world.drone.armed); MIX((int)(g->recoil * 40)); MIX((int)(g->raise * 40)); MIX(g->slow); MIX((int)ceilf(g->hp)); MIX((int)(g->hurt * 20)); MIX(g->hp <= 0); MIX((int)(g->dead_time * 20)); MIX(g->tps); MIX(g->percent); MIX((int)g->time); MIX(g->hit_mark > 0);
     MIX(g->set.sound); MIX(g->set.music); MIX(g->set.quality); MIX(g->set.rays); MIX(g->set.sense); MIX(g->set.level);
     for (int i = 0; i < g->nheld; i++) MIX(g->held[i].b);
     MIX(g->moving);

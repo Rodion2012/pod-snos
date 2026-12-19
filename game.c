@@ -165,6 +165,7 @@ void game_load(Game *g, int level) {
     }
     g->cam = (Camera){{level ? 64.0f : 96.0f, GROUND + 5.0f, start_z[level]}, 0, level ? 0.2f : 0.04f};
     g->vy = g->cooldown = g->shake = g->time = 0;
+    g->hp = PLAYER_HP; g->hurt = g->invuln = g->calm = g->dead_time = g->coyote = g->walk_amp = 0; g->safe_ok = false; g->tp_dist = 2;
     g->step_walk = g->win_time = g->hit_mark = g->time_in = g->percent_wait = 0;
     g->percent = 0;
     g->destroyed = 0;
@@ -401,11 +402,35 @@ static void salvo_step(Game *g, float dt) {
     if (g->salvo_wait < 0) g->salvo_wait = 0;
 }
 
-void game_use_tool(Game *g) {
-    if (g->cooldown > 0 || g->driving || g->piloting) return;
+/* камера за спиной: сзади и чуть выше головы */
+static void tps_cam_pos(const Game *g, float out[3]) {
     float d[3], r[3], u[3];
     camera_basis(&g->cam, d, r, u);
-    const float *o = g->cam.pos;
+    out[0] = g->cam.pos[0] - d[0] * g->tp_dist;
+    out[1] = g->cam.pos[1] + 1.0f - d[1] * g->tp_dist;
+    out[2] = g->cam.pos[2] - d[2] * g->tp_dist;
+}
+/* откуда и куда бьём: от первого лица — из глаз вдоль взгляда; от третьего — в точку, на которую смотрит прицел камеры */
+static void aim(const Game *g, float o[3], float d[3]) {
+    float r[3], u[3];
+    camera_basis(&g->cam, d, r, u);
+    memcpy(o, g->cam.pos, sizeof(float[3]));
+    if (!g->tps) return;
+    float c[3], t, v[3], len = 0;
+    tps_cam_pos(g, c);
+    Hit h = cast_ray(&g->world, 0, c, d, 250, false);
+    t = h.ok ? h.t : 250;
+    if (t < g->tp_dist + 2) t = g->tp_dist + 2;
+    for (int k = 0; k < 3; k++) { v[k] = c[k] + d[k] * t - o[k]; len += v[k] * v[k]; }
+    len = sqrtf(len) + 1e-4f;
+    for (int k = 0; k < 3; k++) d[k] = v[k] / len;
+}
+
+void game_use_tool(Game *g) {
+    if (g->cooldown > 0 || g->driving || g->piloting || g->hp <= 0) return;
+    float d[3], r[3], u[3], o[3];
+    camera_basis(&g->cam, d, r, u);
+    aim(g, o, d);
     if (g->tool == HAMMER) {
         g->cooldown = 0.3f;
         audio_play(S_SWING, 0.7f, 0.2f, 0, 0);
@@ -458,8 +483,10 @@ void game_jump(Game *g) {
         g->vy = 11;
         return;
     }
-    if (!g->on_ground) return;
+    if (!g->on_ground && g->coyote <= 0) return;
+    if (g->hp <= 0) return;
     g->vy = 17;
+    g->coyote = 0;
     g->on_ground = false;
     audio_play(S_JUMP, 0.8f, 0, 0, 0);
 }
@@ -507,6 +534,127 @@ static bool holding(const Game *g, int button) {
     return false;
 }
 
+/* ---------- здоровье ---------- */
+void game_hurt(Game *g, float dmg) {
+    if (g->hp <= 0 || dmg < 0.5f || g->invuln > 0 || g->driving || g->piloting) return;
+    g->hp -= dmg;
+    g->calm = 0;
+    g->invuln = 0.22f;
+    g->hurt = clampf(0.4f + dmg / 50, 0.4f, 1);
+    if (g->shake < 0.35f) g->shake = 0.35f;
+    audio_play(S_HIT, 0.8f, 0, 0, 0);
+    if (g->hp <= 0) {
+        g->hp = 0;
+        g->dead_time = 0.001f;
+        g->vy = 0;
+        audio_play(S_LAND, 1, 0, 0, 0);
+    }
+}
+static void respawn(Game *g) {
+    g->hp = PLAYER_HP;
+    g->dead_time = 0;
+    g->invuln = 2;
+    g->hurt = 0;
+    g->calm = 0;
+    if (g->safe_ok) memcpy(g->cam.pos, g->safe, sizeof g->safe);
+    g->cam.pos[1] += 0.6f;
+    g->vy = 0;
+    g->on_ground = false;
+    g->cam.pitch = 0;
+    say(g, "ВЫ ОЧНУЛИСЬ");
+}
+/* касается ли быстрый кусок игрока */
+static bool body_touches(const Game *g, const Body *b) {
+    const float *p = g->cam.pos;
+    if (p[0] + 1.4f < b->lo[0] || p[0] - 1.4f > b->hi[0] || p[2] + 1.4f < b->lo[2] || p[2] - 1.4f > b->hi[2] || p[1] + 1.0f < b->lo[1]
+        || p[1] - EYE - 0.2f > b->hi[1])
+        return false;
+    for (float y = -EYE + 0.2f; y < 1.0f; y += 0.9f)
+        for (int k = 0; k < 9; k++) {
+            float q[3] = {p[0] + (k % 3 - 1) * 1.1f, p[1] + y, p[2] + (k / 3 - 1) * 1.1f};
+            if (body_solid(&g->world, q)) return true;
+        }
+    return false;
+}
+/* неуязвимость, красная вспышка, лечение со временем, удар быстрым обломком, последнее безопасное место */
+static void hazards(Game *g, float dt) {
+    g->invuln = g->invuln > dt ? g->invuln - dt : 0;
+    g->hurt = g->hurt > dt * 1.6f ? g->hurt - dt * 1.6f : 0;
+    if (g->hp <= 0) {
+        g->dead_time += dt;
+        if (g->dead_time > 2.6f) respawn(g);
+        return;
+    }
+    g->calm += dt;
+    if (g->calm > 5 && g->hp < PLAYER_HP) g->hp = g->hp + 6 * dt > PLAYER_HP ? PLAYER_HP : g->hp + 6 * dt;
+    if (g->driving || g->piloting) return;
+    if (g->on_ground && !g->swimming) {
+        g->safe_wait -= dt;
+        if (g->safe_wait <= 0) {
+            g->safe_wait = 0.5f;
+            memcpy(g->safe, g->cam.pos, sizeof g->safe);
+            g->safe_ok = true;
+        }
+    }
+    if (g->invuln > 0) return;
+    for (int i = 0; i < MAX_BODIES; i++) {
+        const Body *b = &g->world.body[i];
+        if (!b->used || b->asleep || b->mass < 150) continue;
+        float speed = sqrtf(b->vel[0] * b->vel[0] + b->vel[1] * b->vel[1] + b->vel[2] * b->vel[2]);
+        if (speed < 14 || !body_touches(g, b)) continue;
+        game_hurt(g, clampf(speed * 1.1f, 12, 40));
+        break;
+    }
+}
+
+/* ---------- ходьба ---------- */
+/* если игрока зажало в стене, выталкиваем в сторону, и только потом вверх */
+static void unstick(Game *g) {
+    if (!blocked_world(g, g->cam.pos)) return;
+    for (float rad = 0.5f; rad <= 2.5f; rad += 0.5f)
+        for (int k = 0; k < 8; k++) {
+            float a = k * 0.785398f, q[3] = {g->cam.pos[0] + cosf(a) * rad, g->cam.pos[1], g->cam.pos[2] + sinf(a) * rad};
+            if (q[0] < 2 || q[2] < 2 || q[0] > SX - 2 || q[2] > SZ - 2 || blocked_world(g, q)) continue;
+            memcpy(g->cam.pos, q, sizeof q);
+            return;
+        }
+    while (blocked_world(g, g->cam.pos) && g->cam.pos[1] < SY + 6) { g->cam.pos[1] += 1; g->vy = 0; }
+}
+/* шаг по одной оси мелкими долями: быстрый ход не проскакивает тонкую стену; невысокие ступени берём сами */
+static void move_axis(Game *g, int axis, float amount) {
+    int n = (int)ceilf(fabsf(amount) / 0.45f);
+    if (n < 1) n = 1;
+    float st = amount / (float)n;
+    for (int i = 0; i < n; i++) {
+        float p[3];
+        memcpy(p, g->cam.pos, sizeof p);
+        p[axis] = clampf(p[axis] + st, 2, (axis ? SZ : SX) - 2);
+        if (!blocked(g, p)) {
+            memcpy(g->cam.pos, p, sizeof p);
+            continue;
+        }
+        bool stepped = false;
+        if (g->on_ground)
+            for (float up = 0.5f; up <= 2.01f; up += 0.5f) {
+                float q[3] = {p[0], p[1] + up, p[2]};
+                if (!blocked(g, q)) { memcpy(g->cam.pos, q, sizeof q); stepped = true; break; }
+            }
+        if (!stepped) break;
+    }
+}
+/* спускаемся по ступеням, не отрываясь от земли */
+static void snap_down(Game *g) {
+    float p[3];
+    memcpy(p, g->cam.pos, sizeof p);
+    for (float drop = 0.25f; drop <= 1.51f; drop += 0.25f) {
+        p[1] = g->cam.pos[1] - drop;
+        if (blocked(g, p)) {
+            if (drop > 0.26f) g->cam.pos[1] -= drop - 0.25f;
+            return;
+        }
+    }
+}
+
 static void walk(Game *g, float dt) {
     float dir[2];
     stick(g, dir);
@@ -520,25 +668,17 @@ static void walk(Game *g, float dt) {
     g->swimming = wet;
     float s = sinf(g->cam.yaw), c = cosf(g->cam.yaw), speed = (deep ? 9 : wet ? 12 : 17) * dt;
     float delta[2] = {(s * -dir[1] + c * dir[0]) * speed, (c * -dir[1] - s * dir[0]) * speed};
-    while (blocked_world(g, g->cam.pos) && g->cam.pos[1] < SY + 6) { g->cam.pos[1] += 1; g->vy = 0; }
+    unstick(g);
     /* кусок наехал на игрока: мягко поднимаемся поверх него */
     if (blocked(g, g->cam.pos)) {
         g->cam.pos[1] += 9 * dt;
         if (g->vy < 0) g->vy = 0;
     }
     float before[2] = {g->cam.pos[0], g->cam.pos[2]};
-    for (int i = 0; i < 2; i++) {
-        int axis = i * 2;
-        float p[3];
-        memcpy(p, g->cam.pos, sizeof p);
-        p[axis] = clampf(p[axis] + delta[i], 2, SX - 2);
-        if (!blocked(g, p)) memcpy(g->cam.pos, p, sizeof p);
-        else if (g->on_ground)
-            for (int up = 1; up <= 2; up++) {
-                float q[3] = {p[0], p[1] + up, p[2]};
-                if (!blocked(g, q)) { memcpy(g->cam.pos, q, sizeof q); break; }
-            }
-    }
+    bool was_ground = g->on_ground;
+    move_axis(g, 0, delta[0]);
+    move_axis(g, 2, delta[1]);
+    if (was_ground && g->vy <= 0 && !wet) snap_down(g);
     g->vy -= 45 * dt;
     if (wet) {
         g->vy += (deep ? 44 : 14) * dt;
@@ -552,28 +692,65 @@ static void walk(Game *g, float dt) {
             if (!blocked(g, q)) memcpy(g->cam.pos, q, sizeof q);
         }
     }
-    float p[3] = {g->cam.pos[0], g->cam.pos[1] + g->vy * dt, g->cam.pos[2]};
-    if (blocked(g, p)) {
+    /* по вертикали тоже мелкими долями: падение не пробивает пол, прыжок упирается в потолок */
+    float dy = g->vy * dt, fall = -g->vy;
+    int n = (int)ceilf(fabsf(dy) / 0.45f);
+    if (n < 1) n = 1;
+    float st = dy / (float)n;
+    bool landed = false;
+    for (int i = 0; i < n; i++) {
+        float p[3] = {g->cam.pos[0], g->cam.pos[1] + st, g->cam.pos[2]};
+        if (!blocked(g, p)) {
+            memcpy(g->cam.pos, p, sizeof p);
+            continue;
+        }
         if (g->vy < 0) {
-            float snapped[3] = {g->cam.pos[0], floorf(g->cam.pos[1] - 5) + 5, g->cam.pos[2]};
+            float snapped[3] = {g->cam.pos[0], floorf(g->cam.pos[1] - EYE + 0.002f) + EYE, g->cam.pos[2]};
             if (!blocked(g, snapped)) g->cam.pos[1] = snapped[1];
-            if (g->vy < -16) {
-                audio_play(S_LAND, clampf(-g->vy / 35, 0, 1), 0, 0, 0);
-                g->shake = g->shake > 0.15f ? g->shake : 0.15f;
-            }
-            g->on_ground = true;
+            landed = true;
         }
         g->vy = 0;
-    } else {
-        memcpy(g->cam.pos, p, sizeof p);
-        g->on_ground = false;
+        break;
     }
-    float dx = g->cam.pos[0] - before[0], dz = g->cam.pos[2] - before[1];
-    if (g->on_ground) g->step_walk += sqrtf(dx * dx + dz * dz);
+    if (landed) {
+        if (fall > 16) {
+            audio_play(S_LAND, clampf(fall / 35, 0, 1), 0, 0, 0);
+            g->shake = g->shake > 0.15f ? g->shake : 0.15f;
+        }
+        if (fall > 30 && !wet) game_hurt(g, (fall - 30) * 2.2f); /* высокое падение больно */
+        g->on_ground = true;
+    } else if (g->vy != 0 || !blocked(g, (float[3]){g->cam.pos[0], g->cam.pos[1] - 0.08f, g->cam.pos[2]}))
+        g->on_ground = false;
+    g->coyote = g->on_ground ? 0.1f : (g->coyote > dt ? g->coyote - dt : 0);
+    float dx = g->cam.pos[0] - before[0], dz = g->cam.pos[2] - before[1], moved = sqrtf(dx * dx + dz * dz);
+    if (g->on_ground) g->step_walk += moved;
     if (g->step_walk > 5.5f) {
         g->step_walk = 0;
         audio_play(S_STEP, 0.55f, 0, 0, 0);
     }
+    /* походка фигурки */
+    g->walk_phase += moved * 0.5f;
+    float amp = g->on_ground ? clampf(moved / (17 * dt + 1e-4f), 0, 1) : 0.6f;
+    g->walk_amp += (amp - g->walk_amp) * clampf(dt * 10, 0, 1);
+}
+
+/* камера за спиной тянется на нужное расстояние: к стене подъезжаем сразу, отъезжаем плавно */
+static void tps_update(Game *g, float dt) {
+    if (!g->tps || g->driving || g->piloting) {
+        g->tp_dist = 2;
+        return;
+    }
+    float look[3] = {g->cam.pos[0], g->cam.pos[1] + 1.0f, g->cam.pos[2]}, d[3], r[3], u[3];
+    camera_basis(&g->cam, d, r, u);
+    float back[3] = {-d[0], -d[1], -d[2]}, want = TPS_DIST;
+    Hit h = cast_ray(&g->world, 0, look, back, want + 1.5f, true);
+    if (h.ok && h.t - 1.0f < want) want = h.t - 1.0f > 1.5f ? h.t - 1.0f : 1.5f;
+    g->tp_dist = want < g->tp_dist ? want : g->tp_dist + (want - g->tp_dist) * clampf(dt * 3, 0, 1);
+}
+void game_view_toggle(Game *g) {
+    g->tps = !g->tps;
+    g->tp_dist = 2;
+    audio_play(S_CLICK, 0.8f, 0, 0, 0);
 }
 
 /* ---------- машина ---------- */
@@ -1040,6 +1217,21 @@ static void events(Game *g) {
         const Event *e = &w->event[i];
         float dist = 0;
         for (int k = 0; k < 3; k++) dist += (e->pos[k] - g->cam.pos[k]) * (e->pos[k] - g->cam.pos[k]);
+        if (e->kind == EV_BLAST && !g->driving && !g->piloting && g->hp > 0) {
+            /* ударная волна: радиус вдвое больше воронки, стены гасят её */
+            float reach = e->power * 7 * 1.9f, chest[3] = {g->cam.pos[0], g->cam.pos[1] - 2.2f, g->cam.pos[2]}, to[3], d = 0;
+            for (int k = 0; k < 3; k++) { to[k] = chest[k] - e->pos[k]; d += to[k] * to[k]; }
+            d = sqrtf(d);
+            if (d < reach) {
+                float x = d / reach, dmg = 140 * (1 - x) * (1 - x);
+                if (d > 1) {
+                    float dir[3] = {to[0] / d, to[1] / d, to[2] / d};
+                    Hit wall = cast_ray(&g->world, 0, e->pos, dir, d, false);
+                    if (wall.ok && wall.t < d - 1.5f) dmg *= 0.3f;
+                }
+                game_hurt(g, dmg);
+            }
+        }
         if (e->kind == EV_BLAST && e->power > 0.6f && blasts < 3) {
             blasts++;
             sound_at(g, S_BOOM, e->pos, e->power * 1.3f);
@@ -1177,6 +1369,7 @@ static void game_shift(Game *g, int dx, int dz) {
     move3(g->salvo_aim, (float)dx, (float)dz);
     move3(g->salvo_from, (float)dx, (float)dz);
     move3(g->sight, (float)dx, (float)dz);
+    move3(g->safe, (float)dx, (float)dz);
     for (int i = 0; i < RINGS; i++) move3(g->ring[i], (float)dx, (float)dz);
     g->world.fog[0] -= (float)dx; g->world.fog[2] -= (float)dx;
     g->world.fog[1] -= (float)dz; g->world.fog[3] -= (float)dz;
@@ -1262,8 +1455,10 @@ void game_update(Game *g, float dt) {
         g->swimming = false;
     } else if (g->piloting) {
         drone_input(g);
-    } else
+    } else if (g->hp > 0)
         walk(g, dt);
+    hazards(g, dt);
+    tps_update(g, dt);
     grenades(g, dt * slow);
     float impact = world_step(&g->world, dt * slow);
     if (impact > g->shake) g->shake = impact;
@@ -1341,6 +1536,18 @@ void game_update(Game *g, float dt) {
 void game_view(Game *g, View *v) {
     v->world = &g->world;
     v->cam = g->uav_view ? g->uav_cam : g->cam;
+    v->figure = false;
+    if (g->tps && !g->driving && !g->piloting && !g->uav_view) {
+        tps_cam_pos(g, v->cam.pos);
+        if (g->tp_dist > 3.5f) {
+            float s = sinf(g->cam.yaw), c = cosf(g->cam.yaw);
+            v->figure = true;
+            v->fig_pos[0] = g->cam.pos[0]; v->fig_pos[1] = g->cam.pos[1] - EYE; v->fig_pos[2] = g->cam.pos[2];
+            v->fig_side[0] = c; v->fig_side[1] = 0; v->fig_side[2] = -s;
+            v->fig_ahead[0] = s; v->fig_ahead[1] = 0; v->fig_ahead[2] = c;
+            v->fig_swing = g->on_ground ? sinf(g->walk_phase) * g->walk_amp * 0.85f : 0.55f;
+        }
+    }
     v->under = water_at(&g->world, v->cam.pos);
     if (!v->cam.full && !g->uav_view) { /* в кувырках камера задана целиком, трясти нечем */
         v->cam.yaw += g->shake * 0.02f * sinf(g->clock * 71);
@@ -1758,9 +1965,125 @@ static void stream_tests(Game *g) {
     free(mark);
     fixed_world = true;
 }
+
+/* игрок: коллизия, ступени, тонкая стена, здоровье, взрывы, возрождение, камера за спиной */
+static void clear_box(World *w, int x0, int z0, int x1, int z1, int h) {
+    for (int y = GROUND; y < GROUND + h; y++)
+        for (int z = z0; z <= z1; z++)
+            for (int x = x0; x <= x1; x++) set_voxel(w, x, y, z, AIR);
+}
+static void player_at(Game *g, float x, float feet, float z) {
+    g->cam.pos[0] = x; g->cam.pos[1] = feet + EYE; g->cam.pos[2] = z;
+    g->vy = 0; g->on_ground = false; g->cam.yaw = 0; g->cam.pitch = 0;
+    g->moving = true; g->move_start[0] = g->move_now[0] = 100; g->move_start[1] = 300; g->move_now[1] = 300;
+}
+static void push_forward(Game *g, bool on) { g->move_now[1] = on ? g->move_start[1] - g->h : g->move_start[1]; }
+static void player_tests(Game *g) {
+    World *w = &g->world;
+    game_load(g, 1);
+    screens_go(g, SCR_PLAY);
+    g->w = 1200; g->h = 600;
+    fixed_world = true;
+    float f = GROUND;
+    /* ровная площадка 40x40 */
+    clear_box(w, 20, 20, 60, 60, 70);
+    /* падение: с низкой высоты не больно, с высоты — больно, но не насмерть */
+    player_at(g, 30, f + 4, 30);
+    g->moving = false;
+    for (int i = 0; i < 90; i++) game_update(g, 1.0f / 60);
+    CHECK(g->hp == PLAYER_HP && g->on_ground, "падение с 4 кубиков: здоровье %.0f", g->hp);
+    player_at(g, 30, f + 30, 30);
+    g->moving = false;
+    for (int i = 0; i < 200; i++) game_update(g, 1.0f / 60);
+    CHECK(g->hp < PLAYER_HP && g->hp > 0 && g->on_ground, "падение с 30: здоровье %.1f, на земле %d", g->hp, g->on_ground);
+    printf("  падение с 30 кубиков: здоровье %.1f\n", g->hp);
+    /* самолечение через пять секунд спокойствия */
+    float low = g->hp;
+    for (int i = 0; i < 60 * 9; i++) game_update(g, 1.0f / 60);
+    CHECK(g->hp > low + 5, "здоровье не восстанавливается: %.1f -> %.1f", low, g->hp);
+    g->hp = PLAYER_HP;
+    /* ступени: 2 кубика берём, 3 — стена */
+    for (int z = 40; z <= 41; z++) for (int x = 22; x <= 38; x++) for (int y = 0; y < 2; y++) set_voxel(w, x, GROUND + y, z, WOOD);
+    for (int z = 50; z <= 51; z++) for (int x = 22; x <= 38; x++) for (int y = 0; y < 3; y++) set_voxel(w, x, GROUND + y, z, WOOD);
+    player_at(g, 30, f, 30);
+    for (int i = 0; i < 100; i++) { push_forward(g, true); game_update(g, 1.0f / 60); }
+    CHECK(g->cam.pos[2] > 43, "ступень в 2 кубика не взята: z=%.1f", g->cam.pos[2]);
+    CHECK(g->cam.pos[2] < 50.2f, "трёхкубиковая стена пройдена: z=%.1f", g->cam.pos[2]);
+    for (int i = 0; i < 120; i++) { push_forward(g, true); game_update(g, 1.0f / 60); }
+    CHECK(g->cam.pos[2] < 50.2f, "стена в 3 кубика пройдена за 2 секунды: z=%.1f", g->cam.pos[2]);
+    /* прыжок: на 3 кубика можно залезть прыжком */
+    player_at(g, 30, f + 2, 48);
+    g->on_ground = true;
+    for (int i = 0; i < 30; i++) { push_forward(g, i > 2); if (i == 3) game_jump(g); game_update(g, 1.0f / 60); }
+    for (int i = 0; i < 60; i++) { push_forward(g, true); game_update(g, 1.0f / 60); }
+    /* тонкая стена: даже при самом большом кадре не проскакиваем */
+    for (int x = 22; x <= 38; x++) for (int y = 0; y < 12; y++) set_voxel(w, x, GROUND + y, 56, METAL);
+    player_at(g, 30, f, 53);
+    float maxz = 0;
+    for (int i = 0; i < 80; i++) { push_forward(g, true); game_update(g, 0.05f); if (g->cam.pos[2] > maxz) maxz = g->cam.pos[2]; }
+    CHECK(maxz < 56.0f, "прошли сквозь тонкую стену: z=%.2f", maxz);
+    /* зажатого в стене выталкивает наружу, а не на крышу */
+    player_at(g, 30, f, 60);
+    g->moving = false;
+    for (int y = 0; y < 3; y++) set_voxel(w, 30, GROUND + y, 60, METAL);
+    for (int i = 0; i < 30; i++) game_update(g, 1.0f / 60);
+    CHECK(g->cam.pos[1] - EYE < f + 6, "игрока вытолкнуло на высоту %.1f", g->cam.pos[1] - EYE - f);
+    /* взрыв рядом: больно, вдали: нет */
+    g->hp = PLAYER_HP; g->invuln = 0; g->dead_time = 0;
+    player_at(g, 45, f, 30);
+    g->moving = false;
+    for (int i = 0; i < 20; i++) game_update(g, 1.0f / 60);
+    float at[3] = {45, f + 2, 38};
+    blast(w, at, 7);
+    game_update(g, 1.0f / 60);
+    CHECK(g->hp < 85 && g->hp > 40, "взрыв в 8 кубиках: здоровье %.0f", g->hp);
+    printf("  взрыв в 8 кубиках: здоровье %.0f\n", g->hp);
+    g->hp = PLAYER_HP; g->invuln = 0;
+    float close[3] = {45, f + 2, 33};
+    blast(w, close, 7);
+    game_update(g, 1.0f / 60);
+    CHECK(g->hp < 25, "взрыв вплотную почти не ранит: %.0f", g->hp);
+    printf("  взрыв вплотную: здоровье %.0f\n", g->hp);
+    g->hp = PLAYER_HP; g->invuln = 0;
+    float far[3] = {45, f + 2, 30 + 40};
+    clear_box(w, 40, 20, 50, 80, 20);
+    blast(w, far, 7);
+    game_update(g, 1.0f / 60);
+    CHECK(g->hp == PLAYER_HP, "дальний взрыв ранит: %.0f", g->hp);
+    /* смерть и возрождение на последнем безопасном месте */
+    g->invuln = 0;
+    game_hurt(g, 500);
+    CHECK(g->hp == 0, "нулевое здоровье не наступило");
+    for (int i = 0; i < 60 * 4; i++) game_update(g, 1.0f / 60);
+    CHECK(g->hp == PLAYER_HP && g->dead_time == 0, "возрождения нет: %.0f", g->hp);
+    /* камера за спиной упирается в стену и не заходит в неё */
+    g->tps = true;
+    player_at(g, 30, f, 46);
+    g->moving = false;
+    g->cam.yaw = 0; g->cam.pitch = -0.1f;
+    for (int i = 0; i < 120; i++) game_update(g, 1.0f / 60);
+    View v;
+    game_view(g, &v);
+    CHECK(get_voxel(w, (int)v.cam.pos[0], (int)v.cam.pos[1], (int)v.cam.pos[2]) == AIR, "камера внутри стены");
+    CHECK(g->tp_dist <= TPS_DIST + 0.01f, "камера дальше положенного: %.1f", g->tp_dist);
+    player_at(g, 30, f, 46);
+    g->moving = false;
+    g->cam.yaw = 3.14159f;
+    for (int i = 0; i < 120; i++) game_update(g, 1.0f / 60);
+    printf("  камера за спиной: до стены позади 10, камера %.1f\n", g->tp_dist);
+    game_view(g, &v);
+    CHECK(v.cam.pos[2] > 42 && get_voxel(w, (int)v.cam.pos[0], (int)v.cam.pos[1], (int)v.cam.pos[2]) == AIR, "камера за стеной");
+    fixed_world = true;
+}
+
 int main(void) {
     Game *g = game_new(0);
     World *w = &g->world;
+    if (getenv("PLAYER_ONLY")) {
+        player_tests(g);
+        printf("проверки игрока: %s\n", failed ? "ЕСТЬ ОШИБКИ" : "все пройдены");
+        return failed != 0;
+    }
     if (getenv("STREAM_ONLY")) {
         stream_tests(g);
         printf("проверки подгрузки: %s\n", failed ? "ЕСТЬ ОШИБКИ" : "все пройдены");

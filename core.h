@@ -257,7 +257,8 @@ float world_step(World *, float dt);
 /* рендер */
 typedef struct { bool ok; float t; int cell[3], axis; uint8_t mat; bool body; float n[3], local[3]; } Hit;
 typedef struct Frame Frame;
-typedef struct { const World *world; Camera cam; bool rays; int ngrenades; float grenade[8][3]; int quality; bool blur; bool rocket[8]; bool under; float analog, noise; /* вид «с борта»: сила аналоговой картинки и помех */ } View;
+typedef struct { const World *world; Camera cam; bool rays; int ngrenades; float grenade[8][3]; int quality; bool blur; bool rocket[8]; bool under; float analog, noise; /* вид «с борта»: сила аналоговой картинки и помех */
+    bool figure; float fig_pos[3], fig_side[3], fig_ahead[3], fig_swing; /* фигурка игрока при виде от третьего лица */ } View;
 void game_view(Game *, View *);
 void game_hud(Game *, uint32_t *buf, int w, int h);
 void material_color(uint8_t, float[3]);

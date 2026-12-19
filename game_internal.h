@@ -3,6 +3,9 @@
 #include "core.h"
 
 #define TARGET 0.80f
+#define PLAYER_HP 100.0f
+#define EYE 5.0f      /* глаза над ногами */
+#define TPS_DIST 15.0f
 #define LEVELS 4
 enum { HAMMER, GRENADE, DYNAMITE, LAUNCHER, SALVO, SHAHED, TOOLS };
 #define SALVO_SIZE 12 /* ракет в одном залпе СЗО */
@@ -50,6 +53,9 @@ struct Game {
     int driving, near_car;            /* номер машины + 1 */
     float cam_dist, look_idle, seen_yaw, seen_pitch;
     bool swimming;
+    float hp, hurt, invuln, calm, dead_time, safe[3], safe_wait, coyote; /* здоровье игрока, красная вспышка, неуязвимость после удара, последнее безопасное место */
+    float walk_phase, walk_amp, tp_dist; /* шаг фигурки и расстояние камеры за спиной */
+    bool tps, safe_ok;                  /* вид от третьего лица */
     /* дрон: смотрим его камерой, слева стик тяги и рыскания, справа — наклона */
     bool piloting;
     int charges;
@@ -77,6 +83,8 @@ void game_load(Game *, int level);
 void game_use_tool(Game *);
 void game_detonate(Game *);
 void game_jump(Game *);
+void game_view_toggle(Game *);   /* вид от первого/третьего лица */
+void game_hurt(Game *, float dmg);
 void game_toggle_slow(Game *);
 void game_car(Game *); /* сесть в машину или выйти */
 void game_drone(Game *);        /* взять управление дроном или вернуться к себе */
