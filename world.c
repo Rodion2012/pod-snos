@@ -241,6 +241,25 @@ int blast(World *w, const float c[3], float r) {
                     else if (dist <= r * 1.75f && flammable(m) && rng_next(w) % 100 < 9) ignite(w, i);
                 }
             }
+    if (r > 4.0f) {
+        /* ударная волна: стёкла и плафоны в радиусе втрое больше воронки бьются, чем дальше, тем реже */
+        int reach = (int)ceilf(r * 3.4f);
+        int wy0 = cy - reach > GROUND ? cy - reach : GROUND, wy1 = cy + reach < SY - 1 ? cy + reach : SY - 1;
+        for (int y = wy0; y <= wy1; y++)
+            for (int z = cz - reach; z <= cz + reach; z++)
+                for (int x = cx - reach; x <= cx + reach; x++) {
+                    if (!inside(x, y, z)) continue;
+                    int i = IDX(x, y, z);
+                    uint8_t m = w->v[i];
+                    if (m != GLASS && m != LAMPGLASS) continue;
+                    float dx = x + 0.5f - c[0], dy = y + 0.5f - c[1], dz = z + 0.5f - c[2];
+                    float t = sqrtf(dx * dx + dy * dy + dz * dz) / (r * 3.4f);
+                    if (t >= 1.0f || rng_f(w) < t * t) continue;
+                    w->v[i] = AIR;
+                    removed++;
+                    if (rng_next(w) % 3 == 0) cell_debris(w, i, m, c, r * 1.4f);
+                }
+    }
     if (removed) {
         phys_wake(w, c, r + 3);
         settle(w);
@@ -255,7 +274,7 @@ int blast(World *w, const float c[3], float r) {
             if (d < 196.0f) near = true;
         }
         if (!near && w->nflash < 3) w->flash[w->nflash++] = (Flash){{c[0], c[1], c[2]}, 0.45f};
-        for (int n = 0; n < 18; n++) puff(w, c, r * 0.8f, r * 0.35f, n < 10);
+        for (int n = 0; n < 26; n++) puff(w, c, r * 0.9f, r * 0.35f, n < 10);
         emit(w, EV_BLAST, c, clampf(r / 7.0f, 0.5f, 1), hit);
     }
     if (removed) {

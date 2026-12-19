@@ -497,8 +497,8 @@ static void streets(World *w) {
         paint(w, 0, ROAD_Z[r], SX - 1, ROAD_Z[r] + 19, SIDEWALK);
     }
     for (int r = 0; r < 3; r++) {
-        paint(w, ROAD_X[r] + 4, 0, ROAD_X[r] + 15, SZ - 1, ASPHALT);
-        paint(w, 0, ROAD_Z[r] + 4, SX - 1, ROAD_Z[r] + 15, ASPHALT);
+        paint(w, ROAD_X[r] + 2, 0, ROAD_X[r] + 17, SZ - 1, ASPHALT);
+        paint(w, 0, ROAD_Z[r] + 2, SX - 1, ROAD_Z[r] + 17, ASPHALT);
     }
     for (int r = 0; r < 3; r++) {
         for (int i = 0; i < SX; i++)
@@ -1264,10 +1264,10 @@ static void warehouse(World *w, int x0, int z0, int sx, int sz, uint8_t wall) {
 }
 /* скверы, дорожки и скамейки */
 static void gen_park(World *w, int bx, int bz, uint32_t h) {
-    paint(w, bx + 20, bz + 20, bx + 127, bz + 127, GRASS);
+    paint(w, bx + 24, bz + 24, bx + 127, bz + 127, GRASS);
     int c = 56 + (int)(h % 24);
-    paint(w, bx + c, bz + 20, bx + c + 3, bz + 127, SIDEWALK);
-    paint(w, bx + 20, bz + c, bx + 127, bz + c + 3, SIDEWALK);
+    paint(w, bx + c, bz + 24, bx + c + 3, bz + 127, SIDEWALK);
+    paint(w, bx + 24, bz + c, bx + 127, bz + c + 3, SIDEWALK);
     for (int i = 0; i < 24; i++) {
         uint32_t q = hsh(h, (uint32_t)i);
         int x = bx + 24 + (int)(q % 100), z = bz + 24 + (int)(q / 100 % 100);
@@ -1306,15 +1306,17 @@ static void pcl(World *w, int bx, int bz, int x0, int z0, int x1, int z1, uint8_
     if (x0 <= x1 && z0 <= z1) paint(w, bx + x0, bz + z0, bx + x1, bz + z1, m);
 }
 /* дорога на сетке: вдоль z (vert) или вдоль x; (a0..a1) — вдоль, p — поперёк */
+static bool road_old; /* продолжение улицы старого городка: её ширина 20, а не 24 */
 static void gen_road(World *w, int bx, int bz, bool vert, int a0, int a1, int p) {
     for (int pass = 0; pass < 3; pass++) {
-        int s = pass == 0 ? 0 : 4, e = pass == 0 ? 19 : pass == 1 ? 15 : 10;
+        int s = pass == 0 ? 0 : 2, e = pass == 0 ? (road_old ? 19 : 23) : pass == 1 ? (road_old ? 17 : 21) : 12;
         uint8_t m = pass == 0 ? SIDEWALK : pass == 1 ? ASPHALT : MARK;
         if (pass == 2) {
             for (int i = a0; i <= a1; i++)
-                if (i % 10 < 5 && i > 22) {
-                    if (vert) pcl(w, bx, bz, p + 9, i, p + 10, i, m);
-                    else pcl(w, bx, bz, i, p + 9, i, p + 10, m);
+                if (i % 10 < 5 && i > 26) {
+                    int mk = road_old ? 9 : 11;
+                    if (vert) pcl(w, bx, bz, p + mk, i, p + mk + 1, i, m);
+                    else pcl(w, bx, bz, i, p + mk, i, p + mk + 1, m);
                 }
             continue;
         }
@@ -1389,21 +1391,25 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     /* улицы по краю куска: вдоль x у северной стороны, вдоль z у западной */
     gen_road(w, bx, bz, false, 0, CH - 1, 0);
     const bool hwy = gcz == HWY_CZ;
-    if (!hwy) gen_road(w, bx, bz, true, 20, CH - 1, 0);
-    pcl(w, bx, bz, 0, 0, 19, 19, SIDEWALK);
-    pcl(w, bx, bz, 4, 0, 15, 19, ASPHALT);
-    pcl(w, bx, bz, 0, 4, 19, 15, ASPHALT);
+    if (!hwy) gen_road(w, bx, bz, true, 24, CH - 1, 0);
+    pcl(w, bx, bz, 0, 0, 23, 23, SIDEWALK);
+    pcl(w, bx, bz, 2, 0, 21, 23, ASPHALT);
+    pcl(w, bx, bz, 0, 2, 23, 21, ASPHALT);
     /* продолжения улиц старого городка, не доходящих до сетки */
     if (gcx == -1 && gcz >= 0 && gcz <= 2) {
         int lz = ROAD_Z[gcz] - gcz * CH;
-        gen_road(w, bx, bz, false, 20, CH - 1, lz);
-        resv[nresv][0] = 20; resv[nresv][1] = lz; resv[nresv][2] = CH - 1; resv[nresv++][3] = lz + 19;
+        road_old = true;
+        gen_road(w, bx, bz, false, 24, CH - 1, lz);
+        road_old = false;
+        resv[nresv][0] = 20; resv[nresv][1] = lz; resv[nresv][2] = CH - 1; resv[nresv++][3] = lz + 23;
     }
     if (gcz == -1 && gcx >= 0 && gcx <= 3) {
         int lx = ROAD_X[gcx == 0 ? 0 : gcx == 2 ? 1 : gcx == 3 ? 2 : 0] - gcx * CH;
         if (gcx != 1 && lx >= 0 && lx <= CH - 20) {
-            gen_road(w, bx, bz, true, 20, CH - 1, lx);
-            resv[nresv][0] = lx; resv[nresv][1] = 20; resv[nresv][2] = lx + 19; resv[nresv++][3] = CH - 1;
+            road_old = true;
+            gen_road(w, bx, bz, true, 24, CH - 1, lx);
+            road_old = false;
+            resv[nresv][0] = lx; resv[nresv][1] = 20; resv[nresv][2] = lx + 23; resv[nresv++][3] = CH - 1;
         }
     }
     /* кварталы */
@@ -1439,7 +1445,7 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
         gen_cottages(w, bx, bz, 100, 4, h, lot_ok);
         break;
     case 4:
-        if (lot_ok(20, 20, CH - 1, CH - 1)) gen_park(w, bx, bz, h);
+        if (lot_ok(24, 24, CH - 1, CH - 1)) gen_park(w, bx, bz, h);
         else gen_cottages(w, bx, bz, 30, 4, h, lot_ok);
         break;
     case 5:
@@ -1463,11 +1469,10 @@ void gen_chunk(World *w, int gcx, int gcz, int bx, int bz) {
     const uint8_t col[5] = {RED, BLUE, GREEN, WHITE, YELLOW};
     if (!hwy) {
     if (h & 3) car(w, bx + 5, bz + 36 + (int)(h >> 4) % 70, col[h >> 20 & 3], false);
-    if (h & 5) car(w, bx + 40 + (int)(h >> 9) % 70, bz + 5, col[h >> 24 & 3], true);
-    hydrant(w, bx + 18, bz + 24 + (int)(h >> 14) % 90);
-    bin(w, bx + 17, bz + 100);
+    hydrant(w, bx + 22, bz + 28 + (int)(h >> 14) % 90);
+    bin(w, bx + 22, bz + 104);
     if (h >> 17 & 1) {
-        const int spot[1][2] = {{bx + 50 + (int)(h >> 5) % 60, bz + 17}};
+        const int spot[1][2] = {{bx + 50 + (int)(h >> 5) % 60, bz + 22}};
         bots_spawn(w, spot, 1);
     }
     }

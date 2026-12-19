@@ -94,6 +94,7 @@ void game_jump(Game *);
 void game_view_toggle(Game *);   /* вид от первого/третьего лица */
 void game_hurt(Game *, float dmg);
 void game_drone_detonate(Game *);          /* подрыв своего дрона в полёте */
+void game_teleport(Game *, float gx, float gz, float yaw);
 void game_travel(Game *);                  /* из города на трассу и обратно */
 bool game_on_highway(const Game *);
 void game_spawn_vehicle(Game *, int type); /* поставить машину впереди и сразу сесть */

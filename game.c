@@ -832,6 +832,26 @@ void game_car(Game *g) {
     enter_car(g, i);
 }
 
+static void game_shift(Game *g, int dx, int dz);
+/* перенос игрока в точку большого мира (для проверок и быстрых переездов) */
+void game_teleport(Game *g, float gx, float gz, float yaw) {
+    World *w = &g->world;
+    if (!w->stream) return;
+    int tcx = (int)floorf((gx - 256) / CH + 0.5f), tcz = (int)floorf((gz - 192) / CH + 0.5f);
+    if (tcx < CHUNK_X0) tcx = CHUNK_X0;
+    if (tcx > CHUNK_X1 - SX / CH) tcx = CHUNK_X1 - SX / CH;
+    if (tcz < CHUNK_Z0) tcz = CHUNK_Z0;
+    if (tcz > CHUNK_Z1 - SZ / CH) tcz = CHUNK_Z1 - SZ / CH;
+    int dcx = tcx - w->ox / CH, dcz = tcz - w->oz / CH;
+    if ((dcx || dcz) && stream_shift(w, dcx, dcz)) game_shift(g, dcx * CH, dcz * CH);
+    g->cam.pos[0] = gx - (float)w->ox;
+    g->cam.pos[1] = GROUND + EYE + 0.3f;
+    g->cam.pos[2] = gz - (float)w->oz;
+    g->cam.yaw = yaw;
+    g->cam.pitch = 0;
+    g->vy = 0;
+    fog_snap(w);
+}
 bool game_on_highway(const Game *g) {
     const World *w = &g->world;
     if (!w->stream) return false;
@@ -839,7 +859,6 @@ bool game_on_highway(const Game *g) {
     return gz > (float)(HWY_CZ * CH) - 70 && gz < (float)((HWY_CZ + 1) * CH) + 40;
 }
 /* перенос между городом и трассой: окно подгружаемого мира переезжает целиком */
-static void game_shift(Game *g, int dx, int dz);
 void game_travel(Game *g) {
     World *w = &g->world;
     g->veh_open = false;
@@ -2628,16 +2647,14 @@ int main(void) {
                 const Car *c = &w->car[k];
                 if (!c->ai || c->state != CAR_LIVE) continue;
                 const Body *b = &w->body[c->body];
-                float gz = (float)w->oz + b->pos[2], best = 1e9f;
-                for (int d = 0; d < 2; d++)
-                    for (int l = 0; l < 3; l++) { float e = fabsf(gz - hwy_lane_z(d, l)); if (e < best) best = e; }
+                float gz = (float)w->oz + b->pos[2], best = fabsf(gz - c->lane);
                 if (i > 300) { lane_err += best; speed_sum += fabsf(c->speed); samples++; }
                 seen++;
                 CHECK(finite_f(b->pos[0]) && finite_f(b->pos[2]), "машина на трассе: NaN");
             }
         }
         printf("трасса: одновременно машин до %d, средняя ошибка полосы %.2f, средняя скорость %.1f\n", peak, samples ? (double)(lane_err / samples) : -1.0, samples ? (double)(speed_sum / samples) : -1.0);
-        CHECK(peak >= 3, "на трассе мало машин: %d", peak);
+        CHECK(peak >= 3, "на дорогах мало машин: %d", peak);
         CHECK(samples > 0 && lane_err / samples < 2.5f, "машины не держат полосу: %.2f", samples ? (double)(lane_err / samples) : 99.0);
         CHECK(samples > 0 && speed_sum / samples > 15, "машины на трассе стоят");
         game_travel(g);
@@ -2673,6 +2690,30 @@ int main(void) {
         blast(w, tap, 2.5f);
         run(w, 4);
         CHECK(w->nwet > was + 100, "гидрант не бьёт: %d -> %d", was, w->nwet);
+        /* ударная волна бьёт стёкла в радиусе втрое больше воронки и не трогает дальние */
+        {
+            game_load(g, 0);
+            int near_n = 0, far_n = 0, near_left = 0, far_left = 0;
+            for (int y = GROUND; y < GROUND + 26; y++) /* расчистить место и поставить две бетонные стены со стеклом сверху */
+                for (int z = 140; z < 190; z++)
+                    for (int x = 90; x < 152; x++) {
+                        bool nearwall = x >= 117 && x < 123, farwall = x >= 143 && x < 149;
+                        bool glass = y >= GROUND + 20 && y < GROUND + 22 && z >= 150 && z < 180;
+                        w->v[IDX(x, y, z)] = (nearwall || farwall) ? (glass ? GLASS : CONCRETE) : AIR;
+                        if (glass && nearwall) near_n++;
+                        if (glass && farwall) far_n++;
+                    }
+            float cc[3] = {100.5f, GROUND + 21.0f, 165.5f};
+            blast(w, cc, 7);
+            for (int y = GROUND + 20; y < GROUND + 22; y++)
+                for (int z = 150; z < 180; z++) {
+                    for (int x = 117; x < 123; x++) near_left += w->v[IDX(x, y, z)] == GLASS;
+                    for (int x = 143; x < 149; x++) far_left += w->v[IDX(x, y, z)] == GLASS;
+                }
+            printf("ударная волна: стёкол вблизи осталось %d из %d, вдали %d из %d\n", near_left, near_n, far_left, far_n);
+            CHECK(near_left < near_n * 8 / 10, "волна не бьёт стёкла: %d из %d", near_left, near_n);
+            CHECK(far_left == far_n, "волна бьёт слишком далеко: %d из %d", far_left, far_n);
+        }
         /* вода тушит огонь */
         water_box(w, 92, GROUND, 180, 96, GROUND, 184);
         w->v[IDX(94, GROUND + 1, 182)] = WOOD;
@@ -2715,11 +2756,14 @@ int main(void) {
             printf("проехала %.1f клеток, до %.1f кл/с, hp %.0f\n", dist, top, car->hp);
             CHECK(dist > 30 && top > 24, "машина не едет: %.1f, %.1f", dist, top);
             /* поворот: остановиться, тронуться и вывернуть руль */
+            car->gas = -1;
+            for (int i = 0; i < 36; i++) world_step(w, 1.0f / 30);
             car->gas = 0;
             car->handbrake = true;
-            for (int i = 0; i < 90; i++) world_step(w, 1.0f / 30);
+            for (int i = 0; i < 60; i++) world_step(w, 1.0f / 30);
             car->handbrake = false;
             float h0 = atan2f(b->rot[2], b->rot[8]);
+            { float pc[3]; car_center(w, id, pc); printf("перед рулём: скорость %.1f, место %.0f %.0f, от старта %.0f %.0f\n", car->speed, pc[0], pc[2], from[0], from[2]); }
             car->gas = 1; car->steer = 1;
             for (int i = 0; i < 45; i++) world_step(w, 1.0f / 30);
             float turned = atan2f(b->rot[2], b->rot[8]) - h0;

@@ -396,6 +396,36 @@ static int hwyview(void) {
     printf("машин %d, окно (%d,%d), поз %.1f %.1f %.1f\n", traffic_count(&g->world), g->world.ox, g->world.oz, g->cam.pos[0], g->cam.pos[1], g->cam.pos[2]);
     return 0;
 }
+/* улицы нового города и старого: ширина дорог и движение */
+static int roadview(void) {
+    Game *g = game_new(0);
+    int W = 1200, H = 560;
+    game_load(g, 0);
+    screens_go(g, SCR_PLAY);
+    g->w = W; g->h = H;
+    g->time_in = 10;
+    advance(g, 0.5f);
+    /* новый квартал: перекрёсток в ряду кусков 5, столбце -3 */
+    game_teleport(g, -3 * CH + 40, 5 * CH + 11, 1.5708f);
+    advance(g, 8.0f);
+    for (int k = 0; k < 2; k++) {
+        g->cam.pos[1] = k ? GROUND + 40 : GROUND + EYE + 0.3f;
+        g->cam.pitch = k ? -1.2f : -0.05f;
+        g->cam.yaw = 1.5708f;
+        advance(g, 0.5f);
+        char name[16];
+        snprintf(name, sizeof name, "s_r_%d", k);
+        snap(g, name, W, H);
+    }
+    printf("машин %d\n", traffic_count(&g->world));
+    /* старый городок */
+    game_teleport(g, 96, 100, 0.0f);
+    advance(g, 1.0f);
+    g->cam.pos[1] = GROUND + 40; g->cam.pitch = -1.2f;
+    advance(g, 0.5f);
+    snap(g, "s_r_2", W, H);
+    return 0;
+}
 /* сколько стоит сдвиг окна: кадры на маленьком разрешении, чтобы видеть только загрузку мира */
 #include <time.h>
 static double ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; }
@@ -537,6 +567,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !__builtin_strcmp(argv[1], "tps")) return tpsview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "veh")) return vehview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "hwy")) return hwyview();
+    if (argc > 1 && !__builtin_strcmp(argv[1], "roads")) return roadview();
     if (argc > 1 && !__builtin_strcmp(argv[1], "wrapcheck")) return wrapcheck();
     if (argc > 1 && !__builtin_strcmp(argv[1], "shifttime")) return shifttime();
     if (argc > 1 && !__builtin_strcmp(argv[1], "drone")) return drone();

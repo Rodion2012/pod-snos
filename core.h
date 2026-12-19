@@ -64,6 +64,7 @@ typedef struct {
     int x, z, body;
     float hp, gas, steer, angle;   /* angle — поворот передних колёс */
     float flooded, hit_wait, smoke_wait, over, still, speed, grounded, want_speed, stuck;
+    float lane;                    /* ai: мировой z оси полосы, по которой едет машина */
     uint8_t wheels;                /* какие колёса на месте: биты 0..3 */
 } Car;
 /* дрон: четырёхлопастный квадрокоптер из кубиков; один на игрока */
@@ -245,10 +246,10 @@ int prune(World *);
 void region_seal(World *, int r); /* посчитать предел нагрузки области */
 /* подгрузка мира кусками 128×128: окно SX×SZ движется по большому городу */
 #define CH 128
-#define CHUNK_X0 (-4)
-#define CHUNK_X1 10
-#define CHUNK_Z0 (-3)
-#define CHUNK_Z1 6
+#define CHUNK_X0 (-8)
+#define CHUNK_X1 14
+#define CHUNK_Z0 (-6)
+#define CHUNK_Z1 9
 /* скоростная трасса идёт с запада на восток по ряду кусков HWY_CZ, сразу к югу от старого городка */
 #define HWY_CZ 3
 float hwy_lane_z(int dir, int lane); /* z середины полосы в мировых координатах: dir 0 — на восток (+x), 1 — на запад */

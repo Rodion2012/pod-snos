@@ -315,7 +315,7 @@ static void pieces(World *w, Cell *c, int n, const Parent *p, int depth) {
             }
         }
         int size[3] = {phi[0] - plo[0] + 1, phi[1] - plo[1] + 1, phi[2] - plo[2] + 1};
-        if (count < 14 || (leaves == count && count < 60)) crumbs(w, part, count, p);
+        if (count < 24 || (leaves == count && count < 60)) crumbs(w, part, count, p);
         else if (size[0] <= SLOT && size[1] <= SLOT && size[2] <= SLOT && (count <= 3600 || depth > 3))
             make_body(w, part, count, plo, size, p, depth);
         else {

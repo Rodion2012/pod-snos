@@ -475,8 +475,12 @@ void car_forces(World *w, float dt) {
             for (int n = 0; n < 3; n++) vel[n] += b->vel[n];
             float vs = dot(vel, side), vf = dot(vel, dir);
             float grip = (c->handbrake && k >= 2 ? 0.45f : 1.7f) * vt->grip;
-            float limit = grip * (force > mass * 6 ? force : mass * 6) * dt;
-            float js = clampf(-vs * heft(b, r, side) * 0.18f, -limit, limit);
+            float aero = 1.0f + 0.35f * clampf(vf * vf / (vt->top * vt->top), 0, 1.5f); /* прижимная сила на скорости */
+            /* шина теряет сцепление, когда боковое скольжение велико: заносы, а не рельсы */
+            float slip = fabsf(vs) / (fabsf(vf) + 6.0f);
+            float fall = slip > 0.35f ? clampf(1.0f - (slip - 0.35f) * 0.9f, 0.62f, 1.0f) : 1.0f;
+            float limit = grip * aero * fall * (force > mass * 6 ? force : mass * 6) * dt;
+            float js = -vs * heft(b, r, side) * 0.18f;
             float drive = 0, hold = 0; /* разгон и торможение, клеток в секунду за секунду */
             if (!c->driven && !c->ai) hold = 30;
             else if (c->handbrake && k >= 2) hold = 40;
@@ -489,10 +493,32 @@ void car_forces(World *w, float dt) {
             } else hold = 5;
             float jf = drive * mass * 0.25f * dt;
             if (hold > 0) jf = clampf(-vf, -hold * dt, hold * dt) * mass * 0.25f;
+            /* круг трения: тяга и боковая сила делят один и тот же запас сцепления */
+            float jlim = limit * 1.15f;
+            jf = clampf(jf, -jlim, jlim);
+            float rest = limit * limit - jf * jf * 0.5f, floor_ = limit * limit * 0.25f;
+            float side_room = sqrtf(rest > floor_ ? rest : floor_);
+            js = clampf(js, -side_room, side_room);
             for (int n = 0; n < 3; n++) j[n] = side[n] * js + dir[n] * jf;
             impulse(b, r, j);
+            /* дым и пыль из-под скользящего колеса */
+            if (k >= 2 && (c->driven || c->ai) && (fabsf(vs) > 7.0f || (c->handbrake && fabsf(vf) > 8.0f)) && rng_next(w) % 3 == 0) {
+                float at[3];
+                for (int n = 0; n < 3; n++) at[n] = mount[n] - up[n] * d;
+                puff(w, at, 1.2f, 1.1f, false);
+            }
         }
         c->grounded = (float)on;
+        if (on >= 2) { /* стабилизатор: гасит крен и клевки, машину труднее опрокинуть */
+            float roll = dot(b->ang, fwd), pitch = dot(b->ang, right);
+            float k = clampf(dt * 2.4f, 0, 1);
+            for (int n = 0; n < 3; n++) b->ang[n] -= fwd[n] * roll * k + right[n] * pitch * k * 0.5f;
+        }
+        if (on >= 1 && (c->driven || c->ai)) { /* сопротивление воздуха: скорость упирается в потолок плавно */
+            float sp = sqrtf(dot(b->vel, b->vel));
+            float drag = clampf(sp * 0.0016f * dt, 0, 0.05f);
+            for (int n = 0; n < 3; n++) b->vel[n] -= b->vel[n] * drag;
+        }
         if (on >= 3) { /* гасим лишнее вращение, чтобы не крутило волчком */
             float spin = dot(b->ang, up);
             float extra = spin * clampf(dt * (c->handbrake ? 0.3f : 1.6f), 0, 1);
@@ -700,6 +726,23 @@ float hwy_lane_z(int dir, int lane) {
     static const float Z[2][3] = {{41.5f, 47.5f, 53.5f}, {68.5f, 74.5f, 80.5f}};
     return (float)(HWY_CZ * CH) + Z[dir & 1][lane % 3];
 }
+/* полосы, по которым едут машины: шесть на трассе и по две на городских улицах вдоль x (кроме рядов старого городка) */
+typedef struct { float z; int dir; bool hwy; } Lane;
+static int lanes_near(const World *w, float gz, Lane out[24]) {
+    int n = 0;
+    for (int d = 0; d < 2; d++)
+        for (int l = 0; l < 3; l++)
+            if (n < 24) out[n++] = (Lane){hwy_lane_z(d, l), d, true};
+    for (int gcz = CHUNK_Z0; gcz < CHUNK_Z1; gcz++) {
+        if (gcz >= 0 && gcz <= 2) continue; /* улицы старого городка идут не по сетке кусков */
+        if (gcz == HWY_CZ) { /* северная улица у трассы */ }
+        float base = (float)(gcz * CH);
+        for (int d = 0; d < 2; d++)
+            if (n < 24 && fabsf(base + 6.5f + 10.0f * (float)d - gz) < 260) out[n++] = (Lane){base + 6.5f + 10.0f * (float)d, d, false};
+    }
+    (void)w;
+    return n;
+}
 int traffic_count(const World *w) {
     int n = 0;
     for (int i = 0; i < w->ncar; i++) n += w->car[i].ai && w->car[i].state == CAR_LIVE;
@@ -711,13 +754,7 @@ static void ai_drive(World *w, int i, float dt) {
     Body *b = body_of(w, i);
     if (!b) return;
     float sgn = c->want_speed >= 0 ? 1.0f : -1.0f, want = c->want_speed < 0 ? -c->want_speed : c->want_speed;
-    float lane_z = 0;
-    /* полоса — ближайшая из своего направления */
-    float best = 1e9f;
-    for (int l = 0; l < 3; l++) {
-        float z = hwy_lane_z(sgn > 0 ? 0 : 1, l) - (float)w->oz, d = fabsf(z - b->pos[2]);
-        if (d < best) { best = d; lane_z = z; }
-    }
+    float lane_z = c->lane - (float)w->oz;
     float up[3] = {b->rot[1], b->rot[4], b->rot[7]}, fwd[3] = {-b->rot[2], -b->rot[5], -b->rot[8]}, right[3];
     cross(up, fwd, right);
     float to_right = (sgn > 0 ? -1.0f : 1.0f) * (b->pos[2] - lane_z); /* >0: машина правее оси полосы */
@@ -742,20 +779,22 @@ static void ai_drive(World *w, int i, float dt) {
     c->handbrake = false;
     (void)dt;
 }
+#define TRAFFIC_MAX 12
 void traffic_update(World *w, const float focus[3], float dt) {
     if (!w->stream) return;
-    float hz0 = (float)(HWY_CZ * CH + 35 - w->oz), hz1 = (float)(HWY_CZ * CH + 87 - w->oz);
-    bool near_hwy = focus[2] > hz0 - 150 && focus[2] < hz1 + 150;
+    float gz = (float)w->oz + focus[2];
+    const float xmin = (float)(CHUNK_X0 * CH + 40), xmax = (float)(CHUNK_X1 * CH - 40);
     int count = 0;
     for (int i = 0; i < w->ncar; i++) {
         Car *c = &w->car[i];
         if (!c->ai) continue;
         Body *b = body_of(w, i);
         if (c->state != CAR_LIVE || !b || c->driven) { c->ai = false; continue; }
-        float dx = b->pos[0] - focus[0];
+        float dx = b->pos[0] - focus[0], bx = (float)w->ox + b->pos[0];
         bool flipped = b->rot[4] < 0.3f;
         c->stuck = (flipped || (fabsf(c->speed) < 1.5f && c->want_speed != 0)) ? c->stuck + dt : 0;
-        if (c->dead || c->hp < 40 || c->stuck > 5 || !near_hwy || fabsf(dx) > 320 || b->pos[0] < -20 || b->pos[0] > SX + 20) {
+        bool far = fabsf(c->lane - gz) > 260 || fabsf(dx) > 320 || b->pos[0] < -20 || b->pos[0] > SX + 20 || bx < xmin - 30 || bx > xmax + 30;
+        if (c->dead || c->hp < 40 || c->stuck > 5 || far) {
             if (c->dead || c->hp < 40 || c->stuck > 5) { c->ai = false; continue; } /* остаётся на дороге остовом */
             b->asleep = false;
             c->ai = false;
@@ -768,13 +807,29 @@ void traffic_update(World *w, const float focus[3], float dt) {
     }
     static float wait;
     wait -= dt;
-    if (wait > 0 || !near_hwy || count >= 7) return;
-    wait = 1.2f;
-    int dir = (int)(rng_next(w) % 2), lane = (int)(rng_next(w) % 3);
-    float sgn = dir ? -1.0f : 1.0f, x = focus[0] - sgn * (110 + (float)(rng_next(w) % 90));
-    if (x < 24 || x > SX - 24) x = focus[0] + sgn * (130 + (float)(rng_next(w) % 60)), sgn = -sgn, dir ^= 1;
-    if (x < 24 || x > SX - 24) return;
-    float lz = hwy_lane_z(dir, lane) - (float)w->oz;
+    if (wait > 0 || count >= TRAFFIC_MAX) return;
+    wait = 0.9f;
+    Lane lanes[24];
+    int nl0 = lanes_near(w, gz, lanes), nl = 0;
+    for (int k = 0; k < nl0; k++) /* только полосы рядом с игроком */
+        {
+            float lzk = lanes[k].z - (float)w->oz; /* и чтобы полоса лежала внутри загруженного окна */
+            if (fabsf(lanes[k].z - gz) <= 200 && lzk > 14 && lzk < SZ - 14) lanes[nl++] = lanes[k];
+        }
+    if (nl == 0) return;
+    int pick = (int)(rng_next(w) % (uint32_t)nl);
+    Lane ln = lanes[pick];
+    float sgn = ln.dir ? -1.0f : 1.0f, x = focus[0] - sgn * (110 + (float)(rng_next(w) % 90));
+    if (x < 24 || x > SX - 24 || (float)w->ox + x < xmin || (float)w->ox + x > xmax) {
+        x = focus[0] + sgn * (130 + (float)(rng_next(w) % 60)), sgn = -sgn;
+        ln = (Lane){ln.z, ln.dir ^ 1, ln.hwy};
+        if (!ln.hwy) ln.z = ln.z + (ln.dir ? 10.0f : -10.0f); /* на городской улице другое направление — другая половина проезда */
+        else ln.z = hwy_lane_z(ln.dir, pick % 3);
+    }
+    if (x < 24 || x > SX - 24 || (float)w->ox + x < xmin || (float)w->ox + x > xmax) return;
+    int lane_i = pick % 3;
+    float lz = ln.z - (float)w->oz;
+    int dir = ln.dir;
     int heading = dir ? 1 : 3; /* нос вдоль направления: 1 — на -x, 3 — на +x */
     int x0 = (int)x - CAR_D / 2, z0 = (int)lz - CAR_W / 2;
     for (int zz = z0; zz < z0 + CAR_W; zz++)
@@ -796,8 +851,10 @@ void traffic_update(World *w, const float focus[3], float dt) {
     if (!car_wake(w, slot)) return;
     Car *c = &w->car[slot];
     Body *b = &w->body[c->body];
-    float cruise = (30.0f + 5.0f * (float)lane + (float)(rng_next(w) % 8)) * (VTYPES[type].top > 60 ? 1.15f : VTYPES[type].top < 45 ? 0.85f : 1.0f);
+    float cruise = ln.hwy ? (30.0f + 5.0f * (float)lane_i + (float)(rng_next(w) % 8)) : (17.0f + (float)(rng_next(w) % 7));
+    cruise *= (VTYPES[type].top > 60 ? 1.15f : VTYPES[type].top < 45 ? 0.85f : 1.0f);
     c->ai = true;
+    c->lane = ln.z;
     c->want_speed = cruise * sgn;
     c->stuck = 0;
     b->vel[0] = cruise * sgn;
