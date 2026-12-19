@@ -2190,6 +2190,31 @@ static void player_tests(Game *g) {
     fixed_world = true;
 }
 
+#include <stddef.h>
+size_t rs_layout(int);
+/* ядро на Rust должно видеть структуры ровно так же, как C */
+static void layout_check(void) {
+    static const struct { int i; size_t v; const char *n; } L[] = {
+        {0, sizeof(World), "World"}, {1, sizeof(Body), "Body"}, {2, sizeof(Car), "Car"}, {3, sizeof(Drone), "Drone"},
+        {4, sizeof(Bot), "Bot"}, {5, sizeof(Uav), "Uav"}, {6, sizeof(Region), "Region"}, {7, sizeof(Source), "Source"},
+        {8, sizeof(Debris), "Debris"}, {9, sizeof(Puff), "Puff"},
+        {10, offsetof(World, body), "body"}, {11, offsetof(World, burn), "burn"}, {12, offsetof(World, event), "event"},
+        {13, offsetof(World, pending), "pending"}, {14, offsetof(World, debris), "debris"}, {15, offsetof(World, smoke), "smoke"},
+        {16, offsetof(World, flash), "flash"}, {17, offsetof(World, rng), "rng"}, {18, offsetof(World, region), "region"},
+        {19, offsetof(World, lamp), "lamp"}, {20, offsetof(World, sun), "sun"}, {21, offsetof(World, water), "water"},
+        {22, offsetof(World, listed), "listed"}, {23, offsetof(World, wet), "wet"}, {24, offsetof(World, water_wait), "water_wait"},
+        {25, offsetof(World, source), "source"}, {26, offsetof(World, car), "car"}, {27, offsetof(World, drone), "drone"},
+        {28, offsetof(World, uav), "uav"}, {29, offsetof(World, bot), "bot"}, {30, offsetof(World, alarm), "alarm"},
+        {31, offsetof(World, fog_on), "fog_on"}, {32, offsetof(World, stream), "stream"}, {33, offsetof(World, ox), "ox"},
+        {34, offsetof(World, uav_boom), "uav_boom"}, {35, offsetof(World, top), "top"}, {36, offsetof(World, ground), "ground"},
+        {37, offsetof(World, nwet), "nwet"}, {38, offsetof(World, water_tick), "water_tick"},
+        {39, offsetof(Body, pos), "Body.pos"}, {40, offsetof(Body, wet), "Body.wet"}, {41, offsetof(Body, scooter), "Body.scooter"},
+        {42, offsetof(Car, lane), "Car.lane"}, {43, offsetof(Car, wheels), "Car.wheels"}, {44, offsetof(Drone, phase), "Drone.phase"},
+        {45, offsetof(Bot, pose), "Bot.pose"}};
+    for (unsigned k = 0; k < sizeof L / sizeof *L; k++)
+        CHECK(rs_layout(L[k].i) == L[k].v, "раскладка Rust и C расходится: %s (%zu и %zu)", L[k].n, rs_layout(L[k].i), L[k].v);
+    printf("раскладка структур Rust и C совпадает (%zu проверок)\n", sizeof L / sizeof *L);
+}
 #include "net.h"
 /* поддельная сеть для проверки окна обновлений */
 static const char *fake_json;
@@ -2201,6 +2226,7 @@ bool net_get(const char *url, char *out, int cap) {
 }
 void net_open(const char *url) { fake_opened += strcmp(url, UPDATE_PAGE) == 0; }
 int main(void) {
+    layout_check();
     Game *g = game_new(0);
     World *w = &g->world;
     if (getenv("PLAYER_ONLY")) {

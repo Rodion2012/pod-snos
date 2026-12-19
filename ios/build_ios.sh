@@ -3,13 +3,17 @@
 set -e
 cd "$(dirname "$0")/.."
 python3 embed.py
+# ядро игры на Rust (мир, вода, подгрузка карты): статическая библиотека без std
+rustup target add aarch64-apple-ios
+(cd rs && cargo build --release --target aarch64-apple-ios)
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 APP=build/Payload/PodSnos.app
 rm -rf build
 mkdir -p "$APP"
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
   -O3 -fno-math-errno -fobjc-arc -DGLES_SILENCE_DEPRECATION -Wno-everything -I. \
-  world.c stream.c phys.c town.c water.c car.c drone.c render.c font.c game.c screens.c ui.c audio.c gpu.c update.c \
+  phys.c town.c car.c drone.c render.c font.c game.c screens.c ui.c audio.c gpu.c update.c \
+  rs/target/aarch64-apple-ios/release/libpodsnos_rs.a \
   ios/audio_ios.c ios/net_ios.m ios/main.m \
   -framework UIKit -framework Foundation -framework OpenGLES -framework QuartzCore -framework AudioToolbox -framework CoreGraphics -framework GameController \
   -lm -o "$APP/PodSnos"

@@ -1,0 +1,29 @@
+name: Rust libs
+# Собирает ядро игры на Rust для Android (arm64) и выкладывает библиотеку в служебный пререлиз rs-libs:
+# оттуда её берёт сборка APK. Пререлиз не считается «последним», проверка обновлений в игре его не видит.
+on:
+  push:
+    paths: ['rs/**', '.github/workflows/rust-libs.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust для Android
+        run: |
+          rustup target add aarch64-linux-android
+          cd rs
+          cargo build --release --target aarch64-linux-android
+          ls -la target/aarch64-linux-android/release/*.a
+      - name: Выложить библиотеку
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp rs/target/aarch64-linux-android/release/libpodsnos_rs.a libpodsnos_rs-android-arm64.a
+          if ! gh release view rs-libs >/dev/null 2>&1; then
+            gh release create rs-libs --prerelease --title "Rust libs" --notes "Служебные библиотеки ядра на Rust для сборки APK" --target "$GITHUB_SHA"
+          fi
+          gh release upload rs-libs libpodsnos_rs-android-arm64.a --clobber

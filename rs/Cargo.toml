@@ -1,0 +1,19 @@
+[package]
+name = "podsnos_rs"
+version = "0.20.0"
+edition = "2021"
+description = "Под снос: ядро игры на Rust (мир, вода, подгрузка карты), общий C-интерфейс"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = false
+overflow-checks = false
+
+[profile.dev]
+panic = "abort"
