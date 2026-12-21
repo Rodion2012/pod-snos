@@ -2225,7 +2225,9 @@ bool net_get(const char *url, char *out, int cap) {
     return true;
 }
 void net_open(const char *url) { fake_opened += strcmp(url, UPDATE_PAGE) == 0; }
+const char *rs_game_version(void);
 int main(void) {
+    if (strcmp(rs_game_version(), GAME_VERSION)) { fprintf(stderr, "версия в Rust (%s) не совпадает с net.h (%s)\n", rs_game_version(), GAME_VERSION); return 1; }
     layout_check();
     Game *g = game_new(0);
     World *w = &g->world;

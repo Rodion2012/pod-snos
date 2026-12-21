@@ -5,13 +5,18 @@
 #![allow(clippy::all)]
 #![allow(static_mut_refs)]
 
+mod audio;
 mod car;
 mod drone;
 mod ffi;
+mod font;
+mod fontdata;
 mod phys;
 mod stream;
 mod town;
 mod types;
+mod ui;
+mod update;
 mod water;
 mod world;
 

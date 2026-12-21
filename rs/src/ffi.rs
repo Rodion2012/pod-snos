@@ -15,6 +15,8 @@ extern "C" {
     pub fn cosf(x: f32) -> f32;
     pub fn atan2f(y: f32, x: f32) -> f32;
     pub fn expf(x: f32) -> f32;
+    pub fn exp2f(x: f32) -> f32;
+    pub fn fmodf(x: f32, y: f32) -> f32;
     // рендер (render.c)
     pub fn cast_ray(w: *const World, blocks: *const u8, o: *const f32, d: *const f32, max: f32, through_glass: bool) -> crate::types::Hit;
 
