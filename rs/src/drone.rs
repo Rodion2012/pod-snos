@@ -1,6 +1,7 @@
 //! Дрон: квадрокоптер из кубиков с тремя режимами полёта, возвратом домой, батареей и связью.
 //! Здесь же дроны-камикадзе (UAV) и солдаты ПВО (бывший drone.c).
 use crate::ffi::*;
+use crate::render::cast_ray;
 use crate::phys::{body_free, body_move, body_set_voxels, body_spawn, emit};
 use crate::types::*;
 use crate::world::{after_damage, blast, break_voxel, puff, rng_f, rng_next, spawn_debris};

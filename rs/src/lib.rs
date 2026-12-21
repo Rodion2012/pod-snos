@@ -12,6 +12,7 @@ mod ffi;
 mod font;
 mod fontdata;
 mod phys;
+mod render;
 mod stream;
 mod town;
 mod types;
