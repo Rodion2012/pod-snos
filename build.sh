@@ -8,7 +8,7 @@ python3 embed.py
 # ядро на Rust: готовую библиотеку для arm64 собирает GitHub Actions (rust-libs.yml), локально её скачивают в RS_LIB
 RS_LIB=${RS_LIB:-rs/libpodsnos_rs-android-arm64.a}
 [ -f "$RS_LIB" ] || { echo "нет $RS_LIB: скачайте её из релиза rs-libs"; exit 1; }
-for f in game gpu net_weak net_android android; do
+for f in gpu net_weak net_android android; do
   clang $T -O3 -fno-math-errno -fPIC -fvisibility=hidden -nostdlibinc -mno-outline-atomics -fno-stack-protector \
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -c $f.c -o out/obj/$f.o
 done

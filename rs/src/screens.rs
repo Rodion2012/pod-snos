@@ -60,7 +60,7 @@ const PHASE_DOWN: i32 = 0; const PHASE_MOVE: i32 = 1;
 const PAD_ID: i32 = 900;
 const PAD_A: u32 = 1; const PAD_B: u32 = 2; const PAD_START: u32 = 128; const PAD_LS: u32 = 256; const PAD_RS: u32 = 512;
 const PAD_UP: u32 = 1024; const PAD_DOWN: u32 = 2048; const PAD_LEFT: u32 = 4096; const PAD_RIGHT: u32 = 8192;
-const S_CLICK: i32 = 0; const S_CONFIRM: i32 = 1;
+const S_CLICK: i32 = 12; const S_CONFIRM: i32 = 13;
 const UPD_BUSY: i32 = 1; const UPD_NEW: i32 = 2; const UPD_CURRENT: i32 = 3; const UPD_FAIL: i32 = 4;
 
 const ACCENT: u32 = 0xFFB22E;

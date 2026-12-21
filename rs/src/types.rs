@@ -303,3 +303,10 @@ pub struct Game {
     pub race_time: f32, pub race_best: f32, pub race_flash: f32, pub race_side: f32, pub race_start: f32,
     pub ring: [[f32; 3]; RINGS], pub ring_n: [[f32; 3]; RINGS],
 }
+
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct View {
+    pub world: *const World, pub cam: Camera, pub rays: bool, pub ngrenades: i32, pub grenade: [[f32; 3]; 8], pub quality: i32, pub blur: bool,
+    pub rocket: [bool; 8], pub under: bool, pub analog: f32, pub noise: f32,
+    pub figure: bool, pub fig_pos: [f32; 3], pub fig_side: [f32; 3], pub fig_ahead: [f32; 3], pub fig_swing: f32,
+}

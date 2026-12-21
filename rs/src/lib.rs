@@ -10,6 +10,7 @@ mod car;
 mod drone;
 mod ffi;
 mod font;
+mod game;
 mod fontdata;
 mod phys;
 mod gundata;
