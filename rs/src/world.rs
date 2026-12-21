@@ -1,6 +1,7 @@
 //! Воксельный мир: постройки, взрывы, опора, обрушение, огонь, обломки (бывший world.c).
 use crate::ffi::*;
 use crate::phys::{emit, phys_blast, phys_reset, phys_step, phys_wake, settle_loose};
+use crate::car::{car_blast, car_update};
 use crate::types::*;
 
 #[no_mangle]

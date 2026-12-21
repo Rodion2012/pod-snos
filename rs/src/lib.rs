@@ -5,6 +5,7 @@
 #![allow(clippy::all)]
 #![allow(static_mut_refs)]
 
+mod car;
 mod ffi;
 mod phys;
 mod stream;
