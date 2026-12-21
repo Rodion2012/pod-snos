@@ -12,7 +12,10 @@ mod ffi;
 mod font;
 mod fontdata;
 mod phys;
+mod gundata;
 mod render;
+mod screens;
+mod thumbs;
 mod stream;
 mod town;
 mod types;
@@ -78,6 +81,16 @@ pub extern "C" fn rs_layout(i: i32) -> usize {
         43 => offset_of!(Car, wheels),
         44 => offset_of!(Drone, phase),
         45 => offset_of!(Bot, pose),
+        46 => size_of::<Game>(),
+        47 => offset_of!(Game, set),
+        48 => offset_of!(Game, cam),
+        49 => offset_of!(Game, held),
+        50 => offset_of!(Game, pad),
+        51 => offset_of!(Game, frame),
+        52 => offset_of!(Game, msg),
+        53 => offset_of!(Game, uav_cam),
+        54 => offset_of!(Game, ring_n),
+        55 => offset_of!(Game, destroyed),
         _ => 0,
     }
 }

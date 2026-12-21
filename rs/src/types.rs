@@ -224,3 +224,82 @@ pub fn coords(i: usize) -> (i32, i32, i32) {
 pub struct Camera { pub pos: [f32; 3], pub yaw: f32, pub pitch: f32, pub roll: f32, pub full: bool, pub f: [f32; 3], pub r: [f32; 3], pub u: [f32; 3], pub fov: f32 }
 #[repr(C)] #[derive(Clone, Copy)]
 pub struct Hit { pub ok: bool, pub t: f32, pub cell: [i32; 3], pub axis: i32, pub mat: u8, pub body: bool, pub n: [f32; 3], pub local: [f32; 3] }
+
+// ---------- игра (game_internal.h) ----------
+pub const RINGS: usize = 8;
+pub const LEVELS: usize = 4;
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Grenade { pub pos: [f32; 3], pub vel: [f32; 3], pub fuse: f32, pub rocket: bool, pub trail: f32, pub small: bool }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Settings { pub sound: i32, pub music: i32, pub quality: i32, pub rays: i32, pub sense: i32, pub level: i32, pub best: [i32; LEVELS] }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Held { pub id: i32, pub b: i32 }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Pad { pub connected: bool, pub lx: f32, pub ly: f32, pub rx: f32, pub ry: f32, pub lt: f32, pub rt: f32, pub buttons: u32 }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Touch { pub id: i32, pub phase: i32, pub x: f32, pub y: f32 }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Btn { pub b: i32, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+#[repr(C)]
+pub struct Game {
+    pub world: World,
+    pub set: Settings,
+    pub save_path: [u8; 256],
+    pub screen: i32, pub back_to: i32,
+    pub level: i32,
+    pub cam: Camera,
+    pub vy: f32, pub cooldown: f32, pub shake: f32, pub time: f32, pub clock: f32, pub screen_time: f32, pub orbit: f32,
+    pub step_walk: f32, pub win_time: f32,
+    pub on_ground: bool, pub won: bool, pub slow: bool,
+    pub tool: i32, pub grenades: i32, pub dynamite: i32,
+    pub placed: [[i32; 3]; 8], pub nplaced: i32,
+    pub flying: [Grenade; 8],
+    pub nflying: i32,
+    pub move_id: i32, pub look_id: i32,
+    pub moving: bool, pub looking: bool,
+    pub move_start: [f32; 2], pub move_now: [f32; 2], pub look_at: [f32; 2],
+    pub held: [Held; 16],
+    pub pad: Pad,
+    pub pad_used: bool,
+    pub focus: i32,
+    pub pad_nav: f32,
+    pub nheld: i32, pub w: i32, pub h: i32,
+    pub frame: *mut u8,
+    pub hit_mark: f32, pub time_in: f32, pub percent_wait: f32,
+    pub percent: i32,
+    pub destroyed: i64,
+    pub last_high: i32,
+    pub rebase: bool,
+    pub rockets: i32, pub salvos: i32, pub shaheds: i32,
+    pub salvo_left: i32,
+    pub salvo_wait: f32, pub salvo_aim: [f32; 3], pub salvo_from: [f32; 3], pub salvo_right: [f32; 3],
+    pub recoil: f32, pub raise: f32,
+    pub driving: i32, pub near_car: i32,
+    pub cam_dist: f32, pub look_idle: f32, pub seen_yaw: f32, pub seen_pitch: f32,
+    pub swimming: bool,
+    pub hp: f32, pub hurt: f32, pub invuln: f32, pub calm: f32, pub dead_time: f32, pub safe: [f32; 3], pub safe_wait: f32, pub coyote: f32,
+    pub walk_phase: f32, pub walk_amp: f32, pub tp_dist: f32,
+    pub tps: bool, pub safe_ok: bool,
+    pub veh_open: bool,
+    pub boom_arm: f32,
+    pub spawned: i32,
+    pub piloting: bool,
+    pub charges: i32,
+    pub pilot_cam: Camera,
+    pub look_start: [f32; 2], pub look_now: [f32; 2],
+    pub msg: *const u8,
+    pub msg_buf: [u8; 64],
+    pub msg_time: f32, pub drop_wait: f32, pub sight: [f32; 3],
+    pub sight_ok: bool,
+    pub fov_now: f32, pub noise_now: f32, pub burst: f32, pub last_hp: f32, pub flight_time: f32, pub top_speed: f32,
+    pub shot_down: i32, pub soldiers_lost: i32,
+    pub uav_view: bool,
+    pub uav_view_hold: f32, pub uav_range: f32, pub uav_alt: f32,
+    pub uav_cam: Camera,
+    pub uav_eta: f32, pub uav_dist: f32,
+    pub uav_alert: f32,
+    pub race_on: bool, pub race_done: bool,
+    pub race_next: i32,
+    pub race_time: f32, pub race_best: f32, pub race_flash: f32, pub race_side: f32, pub race_start: f32,
+    pub ring: [[f32; 3]; RINGS], pub ring_n: [[f32; 3]; RINGS],
+}

@@ -2210,7 +2210,10 @@ static void layout_check(void) {
         {37, offsetof(World, nwet), "nwet"}, {38, offsetof(World, water_tick), "water_tick"},
         {39, offsetof(Body, pos), "Body.pos"}, {40, offsetof(Body, wet), "Body.wet"}, {41, offsetof(Body, scooter), "Body.scooter"},
         {42, offsetof(Car, lane), "Car.lane"}, {43, offsetof(Car, wheels), "Car.wheels"}, {44, offsetof(Drone, phase), "Drone.phase"},
-        {45, offsetof(Bot, pose), "Bot.pose"}};
+        {45, offsetof(Bot, pose), "Bot.pose"},
+        {46, sizeof(Game), "Game"}, {47, offsetof(Game, set), "Game.set"}, {48, offsetof(Game, cam), "Game.cam"}, {49, offsetof(Game, held), "Game.held"},
+        {50, offsetof(Game, pad), "Game.pad"}, {51, offsetof(Game, frame), "Game.frame"}, {52, offsetof(Game, msg), "Game.msg"}, {53, offsetof(Game, uav_cam), "Game.uav_cam"},
+        {54, offsetof(Game, ring_n), "Game.ring_n"}, {55, offsetof(Game, destroyed), "Game.destroyed"}};
     for (unsigned k = 0; k < sizeof L / sizeof *L; k++)
         CHECK(rs_layout(L[k].i) == L[k].v, "раскладка Rust и C расходится: %s (%zu и %zu)", L[k].n, rs_layout(L[k].i), L[k].v);
     printf("раскладка структур Rust и C совпадает (%zu проверок)\n", sizeof L / sizeof *L);
