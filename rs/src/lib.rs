@@ -10,6 +10,7 @@ mod drone;
 mod ffi;
 mod phys;
 mod stream;
+mod town;
 mod types;
 mod water;
 mod world;

@@ -20,5 +20,6 @@ extern "C" {
 
     // машины, дроны, солдаты
     // город (town.c)
-    pub fn gen_chunk(w: *mut World, gcx: i32, gcz: i32, bx: i32, bz: i32);
+    pub fn font_glyph(c: u32) -> *const u8;
+    pub fn font_next(s: *mut *const u8) -> u32;
 }
