@@ -5,6 +5,7 @@
 use crate::ffi::*;
 use crate::phys::body_free;
 use crate::car::car_register_type;
+use crate::drone::bots_spawn;
 use crate::types::*;
 use core::ptr::{null_mut, copy, write_bytes};
 

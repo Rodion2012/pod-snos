@@ -2,6 +2,7 @@
 use crate::ffi::*;
 use crate::phys::{emit, phys_blast, phys_reset, phys_step, phys_wake, settle_loose};
 use crate::car::{car_blast, car_update};
+use crate::drone::{bot_blast, bots_update, drone_blast, drone_update, uav_update};
 use crate::types::*;
 
 #[no_mangle]

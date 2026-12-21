@@ -6,6 +6,7 @@
 #![allow(static_mut_refs)]
 
 mod car;
+mod drone;
 mod ffi;
 mod phys;
 mod stream;

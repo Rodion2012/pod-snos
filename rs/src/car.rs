@@ -28,12 +28,6 @@ const VT_BUS: i32 = 10;
 const VT_SCOOTER: i32 = 11;
 const VT_MOPED: i32 = 12;
 
-const WHITE: u8 = 23;
-const BLACK: u8 = 24;
-const RED: u8 = 25;
-const BLUE: u8 = 26;
-const GREEN: u8 = 27;
-const YELLOW: u8 = 28;
 const CONCRETE_: u8 = CONCRETE;
 const TILE: u8 = 14;
 

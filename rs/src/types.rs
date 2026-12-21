@@ -58,6 +58,14 @@ pub const EV_SPLASH: u8 = 4;
 pub const EV_SHOT: u8 = 5;
 pub const EV_FOOT: u8 = 6;
 
+pub const PLASTER_Y: u8 = 19;
+pub const WHITE: u8 = 23;
+pub const BLACK: u8 = 24;
+pub const RED: u8 = 25;
+pub const BLUE: u8 = 26;
+pub const GREEN: u8 = 27;
+pub const YELLOW: u8 = 28;
+
 pub const CAR_NONE: u8 = 0;
 pub const CAR_PARKED: u8 = 1;
 pub const CAR_LIVE: u8 = 2;
@@ -200,3 +208,8 @@ pub fn clampf(v: f32, a: f32, b: f32) -> f32 {
 pub fn coords(i: usize) -> (i32, i32, i32) {
     ((i % SX) as i32, (i / LAYER) as i32, (i / SX % SZ) as i32)
 }
+
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Camera { pub pos: [f32; 3], pub yaw: f32, pub pitch: f32, pub roll: f32, pub full: bool, pub f: [f32; 3], pub r: [f32; 3], pub u: [f32; 3], pub fov: f32 }
+#[repr(C)] #[derive(Clone, Copy)]
+pub struct Hit { pub ok: bool, pub t: f32, pub cell: [i32; 3], pub axis: i32, pub mat: u8, pub body: bool, pub n: [f32; 3], pub local: [f32; 3] }

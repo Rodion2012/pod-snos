@@ -1,6 +1,7 @@
 //! Твёрдые тела из кубиков: вращение, столкновения, раскалывание (бывший phys.c).
 use crate::ffi::*;
 use crate::car::{car_carve, car_forces, car_hit, car_supported};
+use crate::drone::{drone_blast, drone_forces, drone_hit};
 use crate::types::*;
 use crate::world::{break_voxel, puff, rng_f, rng_next, set_voxel, spawn_debris, SEEN, STACK};
 use core::ptr::{copy_nonoverlapping, null_mut, write_bytes};

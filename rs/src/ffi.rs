@@ -14,16 +14,11 @@ extern "C" {
     pub fn sinf(x: f32) -> f32;
     pub fn cosf(x: f32) -> f32;
     pub fn atan2f(y: f32, x: f32) -> f32;
+    pub fn expf(x: f32) -> f32;
+    // рендер (render.c)
+    pub fn cast_ray(w: *const World, blocks: *const u8, o: *const f32, d: *const f32, max: f32, through_glass: bool) -> crate::types::Hit;
 
     // машины, дроны, солдаты
-    pub fn drone_forces(w: *mut World, dt: f32);
-    pub fn drone_hit(w: *mut World, at: *const f32, speed: f32);
-    pub fn drone_blast(w: *mut World, c: *const f32, r: f32);
-    pub fn drone_update(w: *mut World, dt: f32);
-    pub fn uav_update(w: *mut World, dt: f32);
-    pub fn bot_blast(w: *mut World, c: *const f32, r: f32);
-    pub fn bots_update(w: *mut World, dt: f32);
-    pub fn bots_spawn(w: *mut World, spots: *const [i32; 2], n: i32);
     // город (town.c)
     pub fn gen_chunk(w: *mut World, gcx: i32, gcz: i32, bx: i32, bz: i32);
 }
