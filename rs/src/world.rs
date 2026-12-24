@@ -1,6 +1,6 @@
 //! Воксельный мир: постройки, взрывы, опора, обрушение, огонь, обломки (бывший world.c).
 use crate::ffi::*;
-use crate::phys::{emit, phys_blast, phys_reset, phys_step, phys_wake, settle_loose};
+use crate::phys::{emit, phys_blast, phys_reset, phys_step, phys_wake, settle_local};
 use crate::car::{car_blast, car_update};
 use crate::drone::{bot_blast, bots_update, drone_blast, drone_update, uav_update};
 use crate::types::*;
@@ -30,6 +30,9 @@ unsafe fn rf(w: &mut World) -> f32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn world_reset(w: *mut World) {
+    *core::ptr::addr_of_mut!(SBOX) = NO_BOX;
+    *core::ptr::addr_of_mut!(CBOX) = NO_BOX;
+    WATER_QUIET = false;
     crate::stream::stream_end();
     phys_reset(w);
     crate::water::water_reset(w);
@@ -71,6 +74,9 @@ pub unsafe extern "C" fn set_voxel(w: *mut World, x: i32, y: i32, z: i32, m: u8)
     let w = &mut *w;
     if inside(x, y, z) && y >= GROUND {
         w.v[idx(x, y, z)] = m;
+        if m == AIR {
+            mark_damage(x, y, z, x, y, z);
+        }
         if m != AIR && y + 1 > w.top {
             w.top = y + 1;
         }
@@ -155,13 +161,77 @@ pub unsafe extern "C" fn seal(w: *mut World) {
     let wr = &mut *w;
     wr.initial_high = count_high(w);
     if wr.nregions == 0 {
-        wr.region[0] = Region { x0: 0, z0: 0, x1: SX as i32 - 1, z1: SZ as i32 - 1, limit: 0.0 };
+        // одно здание: берём границы построенного, а не всю карту (иначе каждая проверка этажей читает десятки миллионов клеток)
+        let (mut x0, mut z0, mut x1, mut z1) = (SX as i32, SZ as i32, -1i32, -1i32);
+        for y in GROUND + 2..SY as i32 {
+            for z in 0..SZ as i32 {
+                let row = idx(0, y, z);
+                let cells = &wr.v[row..row + SX];
+                let mut first = SX;
+                for (x, c) in cells.iter().enumerate() {
+                    if *c != AIR {
+                        first = x;
+                        break;
+                    }
+                }
+                if first == SX {
+                    continue;
+                }
+                let mut last = first;
+                for x in (first..SX).rev() {
+                    if cells[x] != AIR {
+                        last = x;
+                        break;
+                    }
+                }
+                if (first as i32) < x0 { x0 = first as i32; }
+                if (last as i32) > x1 { x1 = last as i32; }
+                if z < z0 { z0 = z; }
+                if z > z1 { z1 = z; }
+            }
+        }
+        wr.region[0] = if x1 < 0 {
+            Region { x0: 0, z0: 0, x1: SX as i32 - 1, z1: SZ as i32 - 1, limit: 0.0 }
+        } else {
+            Region { x0: x0 - 2, z0: z0 - 2, x1: x1 + 2, z1: z1 + 2, limit: 0.0 }
+        };
         wr.nregions = 1;
     }
     for r in 0..wr.nregions as usize {
         let limit = layer_loads(wr, &wr.region[r], 1e30, None) * 2.0;
         wr.region[r].limit = if limit > 60.0 { limit } else { 60.0 };
     }
+}
+
+/// Где с прошлой проверки что-то убрали из мира: проверять отрыв кусков и перегрузку этажей нужно только там.
+/// Коробка: x0, y0, z0, x1, y1, z1; пустая — когда x0 > x1.
+pub(crate) const NO_BOX: [i32; 6] = [i32::MAX, i32::MAX, i32::MAX, i32::MIN, i32::MIN, i32::MIN];
+pub(crate) static mut SBOX: [i32; 6] = NO_BOX; // для поиска оторванных кусков
+pub(crate) static mut CBOX: [i32; 6] = NO_BOX; // для проверки этажей
+pub(crate) static mut WATER_QUIET: bool = false;
+pub(crate) fn box_add(b: &mut [i32; 6], r: &[i32; 6]) {
+    for k in 0..3 {
+        if r[k] < b[k] { b[k] = r[k]; }
+        if r[k + 3] > b[k + 3] { b[k + 3] = r[k + 3]; }
+    }
+}
+pub(crate) fn box_empty(b: &[i32; 6]) -> bool {
+    b[0] > b[3]
+}
+pub(crate) fn box_hits(b: &[i32; 6], r: &[i32; 6]) -> bool {
+    b[0] <= r[3] && r[0] <= b[3] && b[1] <= r[4] && r[1] <= b[4] && b[2] <= r[5] && r[2] <= b[5]
+}
+/// Запомнить, что в этом ящике кубики убирали.
+pub unsafe fn mark_damage(x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    let r = [x0, y0, z0, x1, y1, z1];
+    box_add(&mut *core::ptr::addr_of_mut!(SBOX), &r);
+    box_add(&mut *core::ptr::addr_of_mut!(CBOX), &r);
+    WATER_QUIET = false;
+}
+/// Неизвестно где: проверить весь мир (так делают тесты, которые правят мир напрямую).
+#[no_mangle]
+pub unsafe extern "C" fn mark_damage_all() {
+    mark_damage(0, 0, 0, SX as i32 - 1, SY as i32 - 1, SZ as i32 - 1);
 }
 
 pub(crate) static mut SEEN: [u8; VOL] = [0; VOL];
@@ -342,20 +412,34 @@ pub unsafe extern "C" fn break_voxel(w: *mut World, i: i32) {
     }
     let (x, y, z) = coords(i as usize);
     w.v[i as usize] = AIR;
+    mark_damage(x, y, z, x, y, z);
     if rn(w) % 100 < 30 {
         let from = [x as f32, y as f32 + 2.0, z as f32];
         cell_debris(w, i as usize, m, &from, 6.0);
     }
 }
 
+static mut CRUSH_RR: usize = 0;
 unsafe fn crush_weak_layers(w: &mut World) {
-    for r in 0..w.nregions as usize {
+    // проверяем только здания, рядом с которыми что-то разрушили, и по одному дополнительному за вызов (на случай нагрузки от обломков)
+    let hit = *core::ptr::addr_of!(CBOX);
+    *core::ptr::addr_of_mut!(CBOX) = NO_BOX;
+    let nr = w.nregions as usize;
+    if nr == 0 {
+        return;
+    }
+    CRUSH_RR = (CRUSH_RR + 1) % nr;
+    let rr = CRUSH_RR;
+    for r in 0..nr {
         let mut cr = w.region[r];
         if cr.x0 < 0 { cr.x0 = 0; }
         if cr.z0 < 0 { cr.z0 = 0; }
         if cr.x1 > SX as i32 - 1 { cr.x1 = SX as i32 - 1; }
         if cr.z1 > SZ as i32 - 1 { cr.z1 = SZ as i32 - 1; }
         if cr.x0 > cr.x1 || cr.z0 > cr.z1 {
+            continue;
+        }
+        if r != rr && !box_hits(&hit, &[cr.x0 - 2, 0, cr.z0 - 2, cr.x1 + 2, SY as i32, cr.z1 + 2]) {
             continue;
         }
         let mut weak = -1i32;
@@ -381,15 +465,16 @@ unsafe fn crush_weak_layers(w: &mut World) {
                 }
             }
         }
+        mark_damage(cr.x0, weak - 1, cr.z0, cr.x1, weak + 1, cr.z1);
         w.dirty = true;
     }
     if w.dirty {
-        settle_loose(w as *mut World);
+        settle_local(w as *mut World);
     }
 }
 unsafe fn settle(w: &mut World) {
     w.dirty = false;
-    settle_loose(w as *mut World);
+    settle_local(w as *mut World);
 }
 
 #[no_mangle]
@@ -402,6 +487,7 @@ pub unsafe extern "C" fn blast(wp: *mut World, c: *const f32, r: f32) -> i32 {
     let y0 = if cy - big > GROUND { cy - big } else { GROUND };
     let y1 = if cy + big < SY as i32 - 1 { cy + big } else { SY as i32 - 1 };
     let mut hit = 0u8;
+    mark_damage(cx - big, y0, cz - big, cx + big, y1, cz + big);
     drone_blast(wp, c.as_ptr(), r);
     bot_blast(wp, c.as_ptr(), r);
     car_blast(wp, c.as_ptr(), r); // припаркованные машины становятся живыми и разлетаются
@@ -553,6 +639,8 @@ unsafe fn burn_step(w: &mut World) {
         }
         if b.time >= b.life {
             w.v[b.i as usize] = AIR;
+            let (bx, by, bz) = coords(b.i as usize);
+            mark_damage(bx, by, bz, bx, by, bz);
             w.burnt = true;
             continue;
         }
@@ -586,6 +674,7 @@ pub unsafe extern "C" fn world_step(wp: *mut World, dt: f32) -> f32 {
             continue;
         }
         let c = w.pending[q as usize].pos;
+        mark_damage(c[0] as i32 - 2, c[1] as i32 - 4, c[2] as i32 - 2, c[0] as i32 + 2, c[1] as i32 + 4, c[2] as i32 + 2);
         w.npending -= 1;
         w.pending[q as usize] = w.pending[w.npending as usize];
         for y in c[1] as i32 - 4..=c[1] as i32 + 4 {
@@ -617,7 +706,7 @@ pub unsafe extern "C" fn world_step(wp: *mut World, dt: f32) -> f32 {
         burn_step(w);
     }
     w.settle_wait += dt;
-    if (w.dirty || w.burnt) && w.settle_wait > 0.3 {
+    if (w.dirty || w.burnt || !box_empty(&*core::ptr::addr_of!(SBOX)) || !box_empty(&*core::ptr::addr_of!(CBOX))) && w.settle_wait > 0.3 {
         w.settle_wait = 0.0;
         w.burnt = false;
         settle(w);

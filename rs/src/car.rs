@@ -423,6 +423,7 @@ pub unsafe extern "C" fn car_wake(wp: *mut World, i: i32) -> bool {
                 }
                 let (x, z) = grid_cell(&*c, a as i32, b as i32);
                 w.v[idx(x, GROUND + y as i32, z)] = AIR;
+                crate::world::mark_damage(x, GROUND + y as i32, z, x, GROUND + y as i32, z);
             }
         }
     }
@@ -1207,7 +1208,47 @@ unsafe fn ai_drive(wp: *mut World, i: i32) {
         }
     }
     let v = (*b).vel[0] * sgn;
+    // на пути обломок, солдат или игрок: тормозим заранее, чтобы остановиться до него
+    let reach = 12.0 + (if v > 0.0 { v } else { 0.0 }) * 1.3;
+    let mut block = 1e9f32;
+    let near = |x: f32, z: f32, y: f32| -> Option<f32> {
+        let dx = (x - (*b).pos[0]) * sgn;
+        if dx < 3.5 || dx > reach || fabs(z - (*b).pos[2]) > 4.6 || y > GROUND as f32 + 9.0 {
+            return None;
+        }
+        Some(dx)
+    };
+    for k in 0..MAX_BODIES {
+        let o = &(*wp).body[k];
+        if !o.used || o.car != 0 || o.bot || (o as *const Body) == (b as *const Body) {
+            continue;
+        }
+        let cx = (o.lo[0] + o.hi[0]) * 0.5;
+        let hx = (o.hi[0] - o.lo[0]) * 0.5;
+        let cz = (o.lo[2] + o.hi[2]) * 0.5;
+        let hz = (o.hi[2] - o.lo[2]) * 0.5;
+        if o.hi[1] < GROUND as f32 + 4.5 || o.lo[1] > GROUND as f32 + 8.0 {
+            continue;
+        }
+        let dx = (cx - (*b).pos[0]) * sgn - hx;
+        if dx < 1.0 || dx > reach || fabs(cz - (*b).pos[2]) > 4.6 + hz {
+            continue;
+        }
+        if dx < block {
+            block = dx;
+        }
+    }
+    let f = FOCUS;
+    if let Some(dx) = near(f[0], f[2], f[1]) {
+        if dx < block {
+            block = dx;
+        }
+    }
     let mut target = want;
+    if block < reach {
+        let safe = (block - 9.0) * 0.8;
+        target = if safe > 0.0 && safe < target { safe } else if safe > 0.0 { target } else { 0.0 };
+    }
     if ahead < 60.0 {
         let safe = ahead_v + (ahead - 14.0) * 0.9;
         if safe < target {
@@ -1219,6 +1260,7 @@ unsafe fn ai_drive(wp: *mut World, i: i32) {
 }
 
 const TRAFFIC_MAX: i32 = 12;
+static mut FOCUS: [f32; 3] = [0.0; 3];
 static mut WAIT: f32 = 0.0;
 
 #[no_mangle]
@@ -1227,6 +1269,7 @@ pub unsafe extern "C" fn traffic_update(wp: *mut World, focus_p: *const f32, dt:
         return;
     }
     let focus = [*focus_p, *focus_p.add(1), *focus_p.add(2)];
+    FOCUS = focus;
     let gz = (*wp).oz as f32 + focus[2];
     let xmin = (CHUNK_X0 * CH + 40) as f32;
     let xmax = (CHUNK_X1 * CH - 40) as f32;

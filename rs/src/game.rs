@@ -153,8 +153,10 @@ unsafe fn build(w: *mut World, level: i32) {
             fill(w, x, h, z0 + 2, x + 1, h, z1 - 2, METAL);
         }
         for k in 0..14 {
-            fill(w, x0, h + 1 + k / 2, z0 + k, x1, h + 1 + k / 2, z0 + k, ROOF);
-            fill(w, x0, h + 1 + k / 2, z1 - k, x1, h + 1 + k / 2, z1 - k, ROOF);
+            // ступени крыши касаются друг друга гранью (раньше только углом, и крыша висела на честном слове)
+            let low = if k > 0 && k % 2 == 0 { h + k / 2 } else { h + 1 + k / 2 };
+            fill(w, x0, low, z0 + k, x1, h + 1 + k / 2, z0 + k, ROOF);
+            fill(w, x0, low, z1 - k, x1, h + 1 + k / 2, z1 - k, ROOF);
         }
     } else {
         let (x0, x1, z0, z1) = (38, 89, 52, 75);
@@ -217,6 +219,7 @@ unsafe fn build(w: *mut World, level: i32) {
     for i in 0..4 {
         barrel(w, barrels[(level - 1) as usize][i][0], barrels[(level - 1) as usize][i][1]);
     }
+    prune(w); // ничего не должно висеть в воздухе: иначе оно упадёт при первой же проверке
     seal(w);
     // машина для тарана — живая сразу, чтобы не входила в подсчёт постройки
     let park = [[67, 17], [72, 14], [73, 12]];

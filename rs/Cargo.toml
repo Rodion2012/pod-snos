@@ -21,3 +21,9 @@ overflow-checks = false
 
 [profile.dev]
 panic = "abort"
+
+[profile.prof]
+inherits = "release"
+debug = 1
+lto = false
+codegen-units = 16

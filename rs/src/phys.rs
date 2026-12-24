@@ -3,7 +3,7 @@ use crate::ffi::*;
 use crate::car::{car_carve, car_forces, car_hit, car_supported};
 use crate::drone::{drone_blast, drone_forces, drone_hit};
 use crate::types::*;
-use crate::world::{break_voxel, puff, rng_f, rng_next, set_voxel, spawn_debris, SEEN, STACK};
+use crate::world::{box_add, box_empty, break_voxel, puff, rng_f, rng_next, set_voxel, spawn_debris, NO_BOX, SBOX, SEEN, STACK};
 use core::ptr::{copy_nonoverlapping, null_mut, write_bytes};
 
 const GRAVITY: f32 = 32.0;
@@ -626,6 +626,134 @@ pub unsafe extern "C" fn settle_loose(wp: *mut World) {
         found(start);
         spread!(|j: usize| found(j));
         start += 1;
+    }
+    if n == 0 {
+        return;
+    }
+    for i in 0..n {
+        let at = idx(cells[i].x as i32, cells[i].y as i32, cells[i].z as i32);
+        let mut m = w.v[at];
+        if m == BURNING {
+            for k in 0..w.nburn as usize {
+                if w.burn[k].i == at as i32 {
+                    m = w.burn[k].was;
+                    break;
+                }
+            }
+            if m == BURNING {
+                m = DARKWOOD;
+            }
+        }
+        cells[i].m = m;
+        w.v[at] = AIR;
+    }
+    let p = Parent { o: [0.0; 3], r: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], q: [0.0, 0.0, 0.0, 1.0], pos: [0.0; 3], vel: [0.0; 3], ang: [0.0; 3], gen: 0 };
+    pieces(wp, cells.as_mut_ptr(), n, &p, 0);
+}
+
+static mut LSEEN: [u8; VOL] = [0; VOL];
+static mut LEPOCH: u32 = 0;
+
+/// Отрыв кусков только там, где недавно что-то убрали (SBOX): оторваться может лишь то, что касалось убранного.
+/// Для каждой постройки рядом с повреждением ищем путь вниз до земли; нашли путь — всё пройденное опирается, дальше не ищем.
+/// Раньше после каждого взрыва обходился весь мир (десятки миллионов клеток): отсюда были подвисания.
+pub unsafe fn settle_local(wp: *mut World) {
+    let hit = *core::ptr::addr_of!(SBOX);
+    *core::ptr::addr_of_mut!(SBOX) = NO_BOX;
+    if box_empty(&hit) {
+        return;
+    }
+    if hit[0] <= 0 && hit[2] <= 0 && hit[3] >= SX as i32 - 1 && hit[5] >= SZ as i32 - 1 {
+        settle_loose(wp); // «весь мир»: так просят тесты
+        return;
+    }
+    let w = &mut *wp;
+    let x0 = if hit[0] - 1 > 0 { hit[0] - 1 } else { 0 };
+    let x1 = if hit[3] + 1 < SX as i32 - 1 { hit[3] + 1 } else { SX as i32 - 1 };
+    let z0 = if hit[2] - 1 > 0 { hit[2] - 1 } else { 0 };
+    let z1 = if hit[5] + 1 < SZ as i32 - 1 { hit[5] + 1 } else { SZ as i32 - 1 };
+    let y0 = if hit[1] - 1 > GROUND { hit[1] - 1 } else { GROUND };
+    let top = if (w.top as usize) < SY { w.top } else { SY as i32 };
+    let y1 = if hit[4] + 1 < top - 1 { hit[4] + 1 } else { top - 1 };
+    if x0 > x1 || z0 > z1 || y0 > y1 {
+        return;
+    }
+    if LEPOCH >= 250 || LEPOCH == 0 {
+        write_bytes((*core::ptr::addr_of_mut!(LSEEN)).as_mut_ptr(), 0, VOL);
+        LEPOCH = 0;
+    }
+    LEPOCH += 2;
+    let (search, support) = ((LEPOCH - 1) as u8, LEPOCH as u8);
+    let seen = &mut *core::ptr::addr_of_mut!(LSEEN);
+    let stack = &mut *core::ptr::addr_of_mut!(STACK);
+    let cells = &mut *core::ptr::addr_of_mut!(CELLS_ALL);
+    let ground_end = SX * SZ * (GROUND as usize + 1); // индексы до этого — слой земли и ниже
+    let mut n = 0usize;
+    for y in y0..=y1 {
+        for z in z0..=z1 {
+            let row = idx(0, y, z);
+            for x in x0..=x1 {
+                let i = row + x as usize;
+                if w.v[i] == AIR || seen[i] >= search {
+                    continue;
+                }
+                // поиск пути вниз: вниз идём первыми, чтобы стена находила землю за несколько шагов
+                let start = n;
+                let mut sp = 1usize;
+                stack[0] = i as i32;
+                seen[i] = search;
+                if n < VOL / 8 {
+                    cells[n] = Cell { x: x as i16, y: y as i16, z: z as i16, m: 0 };
+                    n += 1;
+                }
+                let mut grounded = i < ground_end;
+                while sp > 0 && !grounded {
+                    sp -= 1;
+                    let c = stack[sp];
+                    let (cx, cy, cz) = coords(c as usize);
+                    let nb = [
+                        if cy < SY as i32 - 1 { c + LAYER as i32 } else { -1 },
+                        if cx > 0 { c - 1 } else { -1 },
+                        if cx < SX as i32 - 1 { c + 1 } else { -1 },
+                        if cz > 0 { c - SX as i32 } else { -1 },
+                        if cz < SZ as i32 - 1 { c + SX as i32 } else { -1 },
+                        if cy > 0 { c - LAYER as i32 } else { -1 },
+                    ];
+                    for k in 0..6 {
+                        let j = nb[k];
+                        if j < 0 {
+                            continue;
+                        }
+                        let ju = j as usize;
+                        if w.v[ju] == AIR {
+                            continue;
+                        }
+                        let s = seen[ju];
+                        if s == support || ju < ground_end {
+                            grounded = true;
+                            break;
+                        }
+                        if s == search {
+                            continue;
+                        }
+                        seen[ju] = search;
+                        stack[sp] = j;
+                        sp += 1;
+                        if n < VOL / 8 {
+                            let (jx, jy, jz) = coords(ju);
+                            cells[n] = Cell { x: jx as i16, y: jy as i16, z: jz as i16, m: 0 };
+                            n += 1;
+                        }
+                    }
+                }
+                if grounded {
+                    for q in start..n {
+                        seen[idx(cells[q].x as i32, cells[q].y as i32, cells[q].z as i32)] = support;
+                    }
+                    n = start;
+                }
+            }
+        }
     }
     if n == 0 {
         return;

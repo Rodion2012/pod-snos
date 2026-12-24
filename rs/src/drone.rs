@@ -1742,7 +1742,8 @@ pub unsafe extern "C" fn bots_update(w: *mut World, dt: f32) {
                     (*b).recoil = 0.07;
                     (*b).fire_wait = if (*b).burst > 0.0 { 0.11 } else { 0.45 + 0.3 * (1.0 - (*b).skill) };
                     let muzzle = [eye[0] + dx / dist * 3.0, eye[1] - 3.0 + dy / dist * 3.0, eye[2] + dz / dist * 3.0];
-                    let lead = if uav { 0.18 } else { 0.1 };
+                    // упреждение: пуля летит dist/450 секунд, плюс время реакции
+                    let lead = if uav { dist / 450.0 + 0.1 } else { 0.1 };
                     let sp = 1.0;
                     let mut aimp = [0.0f32; 3];
                     for k in 0..3 {
@@ -1753,11 +1754,21 @@ pub unsafe extern "C" fn bots_update(w: *mut World, dt: f32) {
                     let stance = if (*b).crouched { 1.25 } else { 1.0 };
                     let p;
                     if uav {
-                        p = (0.02 + 0.1 * (1.0 - dist / BOT_RANGE)) * (*b).skill * (0.8 + 0.5 * (*b).track) * stance;
+                        // цель, идущая прямо на стрелка, почти не смещается в прицеле; та, что летит поперёк, уходит из него быстро
+                        let (vx, vy, vz) = (th[tgt].vel[0], th[tgt].vel[1], th[tgt].vel[2]);
+                        let along = (vx * dx + vy * dy + vz * dz) / dist;
+                        let (tx, ty, tz) = (vx - along * dx / dist, vy - along * dy / dist, vz - along * dz / dist);
+                        let ang = sqrtf(tx * tx + ty * ty + tz * tz) / (dist + 8.0); // рад/с в прицеле
+                        // залп по общей цели: соседи корректируют по трассерам друг друга
+                        let volley = 1.0 + 0.12 * d_min(focus[tgt] as f32 - 1.0, 4.0);
+                        p = (0.045 + 0.13 * (1.0 - dist / BOT_RANGE)) / (1.0 + ang * 2.5) * (*b).skill * (0.8 + 0.5 * (*b).track) * stance * volley;
                     } else {
                         let (vx, vy, vz) = (th[tgt].vel[0], th[tgt].vel[1], th[tgt].vel[2]);
-                        let speed = sqrtf(vx * vx + vy * vy + vz * vz);
-                        p = 1.6 * (0.02 + 0.07 * (1.0 - dist / 120.0)) / (1.0 + speed * 0.05) * (*b).skill * (0.8 + 0.4 * (*b).track) * stance;
+                        let along = (vx * dx + vy * dy + vz * dz) / dist;
+                        let (tx, ty, tz) = (vx - along * dx / dist, vy - along * dy / dist, vz - along * dz / dist);
+                        let ang = sqrtf(tx * tx + ty * ty + tz * tz) / (dist + 8.0);
+                        let volley = 1.0 + 0.12 * d_min(focus[tgt] as f32 - 1.0, 4.0);
+                        p = (0.06 + 0.14 * (1.0 - dist / 120.0)) / (1.0 + ang * 2.0) * (*b).skill * (0.8 + 0.4 * (*b).track) * stance * volley;
                     }
                     if rng_f(w) < p {
                         if (*b).skill < 1.1 {

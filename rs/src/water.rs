@@ -3,7 +3,7 @@
 use crate::ffi::*;
 use crate::phys::emit;
 use crate::types::*;
-use crate::world::{puff, rng_next, spawn_debris};
+use crate::world::{puff, rng_next, spawn_debris, WATER_QUIET};
 
 const TICK: f32 = 1.0 / 30.0;
 
@@ -32,8 +32,11 @@ pub unsafe extern "C" fn water_rebuild(w: *mut World) {
         i += 1;
     }
 }
+static mut WATER_CHANGED: bool = false;
+static mut QUIET_FOR: f32 = 0.0;
 #[inline]
 fn add(w: &mut World, i: usize, amount: i32) {
+    unsafe { WATER_CHANGED = true; }
     if w.listed[i >> 3] & (1 << (i & 7)) == 0 {
         if w.nwet as usize >= MAX_WET {
             return;
@@ -53,6 +56,7 @@ pub unsafe extern "C" fn water_put(w: *mut World, x: i32, y: i32, z: i32, level:
     }
     let i = idx(x, y, z);
     let cur = w.water[i] as i32;
+    WATER_QUIET = false;
     add(w, i, level - cur);
     if y + 1 > w.top {
         w.top = y + 1;
@@ -140,6 +144,7 @@ unsafe fn extinguish(wp: *mut World) {
 }
 
 unsafe fn tick(wp: *mut World) {
+    WATER_CHANGED = false;
     (*wp).water_tick = (*wp).water_tick.wrapping_add(1);
     sources(wp);
     let w = &mut *wp;
@@ -212,6 +217,9 @@ unsafe fn tick(wp: *mut World) {
         if level == 1 && (y == GROUND || w.v[i - LAYER] != AIR) && rng_next(wp) % (if y == GROUND { 130 } else { 260 }) == 0 {
             level = 0;
         }
+        if w.water[i] != level as u8 {
+            WATER_CHANGED = true;
+        }
         w.water[i] = level as u8;
     }
     let mut keep = 0usize;
@@ -228,6 +236,9 @@ unsafe fn tick(wp: *mut World) {
     if w.nburn != 0 {
         extinguish(wp);
     }
+    if !WATER_CHANGED {
+        WATER_QUIET = true; // вода улеглась: пока в мире ничего не ломают, считать её незачем
+    }
 }
 
 #[no_mangle]
@@ -236,7 +247,12 @@ pub unsafe extern "C" fn water_step(wp: *mut World, dt: f32) {
     let mut n = 0;
     while (*wp).water_wait >= TICK && n < 2 {
         (*wp).water_wait -= TICK;
-        if (*wp).nwet != 0 || (*wp).nsource != 0 {
+        QUIET_FOR += TICK;
+        if QUIET_FOR > 3.0 {
+            WATER_QUIET = false; // раз в несколько секунд всё равно проверяем
+            QUIET_FOR = 0.0;
+        }
+        if ((*wp).nwet != 0 || (*wp).nsource != 0) && !WATER_QUIET {
             tick(wp);
         }
         n += 1;
@@ -293,6 +309,7 @@ pub unsafe extern "C" fn water_flow(w: *const World, p: *const f32, out: *mut f3
 /// Взрыв в воде: часть воды разлетается брызгами.
 #[no_mangle]
 pub unsafe extern "C" fn water_splash(wp: *mut World, c: *const f32, r: f32) {
+    WATER_QUIET = false;
     let w = &mut *wp;
     if w.nwet == 0 {
         return;
