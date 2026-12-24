@@ -2,7 +2,7 @@
 #include "game.h"
 #define SX 512
 #define SY 64
-#define SZ 384
+#define SZ 512
 #define VOL (SX * SY * SZ)
 #define GROUND 2
 #define LINE (GROUND + 6)

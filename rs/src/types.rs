@@ -4,7 +4,7 @@
 
 pub const SX: usize = 512;
 pub const SY: usize = 64;
-pub const SZ: usize = 384;
+pub const SZ: usize = 512;
 pub const VOL: usize = SX * SZ * SY;
 pub const LAYER: usize = SX * SZ;
 pub const GROUND: i32 = 2;

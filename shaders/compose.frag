@@ -2,7 +2,7 @@ out vec4 oColor;
 uniform sampler2D uLight, uAlbedo, uExtra;
 uniform vec3 uSun;
 uniform vec4 uFog; /* x0, z0, x1, z1: край подгруженного города, за ним всё тонет в дымке */
-const float FOG_W = 56.0;
+const float FOG_W = 24.0;
 void main() {
     ivec2 c = ivec2(gl_FragCoord.xy);
     vec4 light = texelFetch(uLight, c, 0), alb = texelFetch(uAlbedo, c, 0);

@@ -2,13 +2,13 @@ layout(location = 0) out vec4 oLight;   /* освещённость, расст�
 layout(location = 1) out vec4 oAlbedo;  /* sqrt(цвет), номер грани */
 layout(location = 2) out vec4 oExtra;   /* то, что прибавляется поверх */
 
-const ivec3 SIZE = ivec3(512, 64, 384); /* как SX, SY, SZ в core.h */
+const ivec3 SIZE = ivec3(512, 64, 512); /* как SX, SY, SZ в core.h */
 uniform usampler3D uVox, uOcc;
 uniform vec2 uWrap; /* где окно мира лежит в текстуре: сдвиг по x и z, кратный 128; текстура по кругу */
 ivec3 vt(ivec3 c) {
     int x = (c.x + int(uWrap.x)) & 511;
     int z = c.z + int(uWrap.y);
-    if (z >= 384) z -= 384;
+    if (z >= 512) z -= 512;
     return ivec3(x, z, c.y);
 }
 uniform vec3 uCam, uF, uR, uU, uSun;
