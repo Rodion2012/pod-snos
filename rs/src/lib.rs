@@ -5,13 +5,19 @@
 #![allow(clippy::all)]
 #![allow(static_mut_refs)]
 
+#[cfg(not(target_os = "ios"))]
+mod android;
 mod audio;
 mod car;
 mod drone;
 mod ffi;
 mod font;
 mod game;
+mod gpu;
+mod shaders;
 mod fontdata;
+#[cfg(any(target_os = "android", feature = "jni"))]
+mod netjni;
 mod phys;
 mod gundata;
 mod render;

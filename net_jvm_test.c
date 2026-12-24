@@ -1,4 +1,5 @@
-/* Проверка net_android.c на настоящей Java: номера JNI сверяются с jni.h, запрос идёт на локальный сервер. */
+/* Проверка сети (rs/src/netjni.rs) на настоящей Java: номера JNI сверяются с jni.h, запрос идёт на локальный сервер.
+   Сборка: (cd rs && cargo build --release --features jni), затем gcc net_jvm_test.c rs/target/release/libpodsnos_rs.a -Wl,--gc-sections -I$JAVA_HOME/include -I$JAVA_HOME/include/linux -L$JAVA_HOME/lib/server -ljvm */
 #include <jni.h>
 #include <stdio.h>
 #include <stddef.h>

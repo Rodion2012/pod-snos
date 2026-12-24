@@ -12,7 +12,7 @@ rm -rf build
 mkdir -p "$APP"
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 \
   -O3 -fno-math-errno -fobjc-arc -DGLES_SILENCE_DEPRECATION -Wno-everything -I. \
-  gpu.c net_weak.c \
+  net_weak.c \
   rs/target/aarch64-apple-ios/release/libpodsnos_rs.a \
   ios/audio_ios.c ios/net_ios.m ios/main.m \
   -framework UIKit -framework Foundation -framework OpenGLES -framework QuartzCore -framework AudioToolbox -framework CoreGraphics -framework GameController \

@@ -8,6 +8,8 @@ typedef struct { int width, height, xoffset, format; char *data; int byte_order,
 XImage *XGetImage(Display *, unsigned long, int, int, unsigned, unsigned, unsigned long, int);
 int XInitThreads(void);
 
+extern _Bool gpu_windowed; /* окно на экране, а не буфер в памяти */
+__attribute__((constructor)) static void harness_window(void) { gpu_windowed = 1; }
 #define W 1200
 #define H 540
 static Display *display;

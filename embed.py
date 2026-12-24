@@ -19,4 +19,16 @@ for name, files in parts.items():
         line = line.encode("ascii", "ignore").decode() if "/*" in line else line
         lines.append('"' + line.replace("\\", "\\\\").replace('"', '\\"') + '\\n"')
     out.append(f"static const char {name}[] =\n" + "\n".join(lines) + ";\n")
-open("shaders.h", "w").write("\n".join(out))
+# то же для Rust: строки с нулём на конце
+rs = ["// Создано embed.py из shaders/*: не править руками.\n"]
+for name, files in parts.items():
+    text = read("common.glsl") + "".join(read(f) for f in files)
+    lines = []
+    for line in text.splitlines():
+        if line.strip().startswith(("/*", "//")) and line.strip().endswith("*/"): continue
+        line = line.encode("ascii", "ignore").decode() if "/*" in line else line
+        lines.append(line)
+    body = "\n".join(lines) + "\n"
+    esc = body.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    rs.append(f'pub static {name.upper()}: &str = "{esc}\\0";\n')
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rs", "src", "shaders.rs"), "w").write("".join(rs))

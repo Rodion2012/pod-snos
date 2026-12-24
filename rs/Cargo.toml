@@ -4,6 +4,10 @@ version = "0.20.0"
 edition = "2021"
 description = "Под снос: ядро игры на Rust (мир, вода, подгрузка карты), общий C-интерфейс"
 
+[features]
+# сеть через JNI на компьютере: для проверки net_jvm_test.c с настоящей Java
+jni = []
+
 [lib]
 crate-type = ["staticlib"]
 
