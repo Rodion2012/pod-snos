@@ -23,7 +23,7 @@ for lib in android EGL GLESv3 m dl c; do
   { echo .text; while read -r s; do printf '.globl %s\n.type %s,%%function\n%s: ret\n' "$s" "$s" "$s"; done < out/$lib.sym; } > out/stubs/$lib.s
   clang $T -shared -nostdlib -fuse-ld=lld -Wl,-soname,lib$lib.so out/stubs/$lib.s -o out/stubs/lib$lib.so
 done
-clang $T -shared -nostdlib -fuse-ld=lld "$RS_LIB" -Lout/stubs -landroid -lEGL -lGLESv3 -lm -ldl -lc \
+clang $T -shared -nostdlib -fuse-ld=lld -Wl,--whole-archive "$RS_LIB" -Wl,--no-whole-archive -Wl,--export-dynamic -Wl,--gc-sections -Lout/stubs -landroid -lEGL -lGLESv3 -lm -ldl -lc \
   -Wl,-soname,libpodsnos.so -Wl,-z,max-page-size=16384 -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined \
   -Wl,--hash-style=both -Wl,--build-id -o out/libpodsnos.so
 llvm-strip --strip-unneeded out/libpodsnos.so
