@@ -1475,6 +1475,105 @@ unsafe fn supported(w: &World, index: usize) -> bool {
     false
 }
 
+/// Крупный кусок «висит» не на одной точке: центр тяжести должен лежать над опорой (выпуклая оболочка точек касания, запас 1.5 клетки).
+/// Иначе кусок, севший краем на обломок, засыпал бы в воздухе, хотя ему положено опрокинуться и упасть.
+unsafe fn stable(w: &World, index: usize) -> bool {
+    let a = &w.body[index];
+    if a.count < 120 {
+        return supported(w, index);
+    }
+    const CAP: usize = 1024;
+    static mut PTS: [[f32; 2]; CAP] = [[0.0; 2]; CAP];
+    static mut HULL: [[f32; 2]; CAP + 2] = [[0.0; 2]; CAP + 2];
+    let pts = &mut *core::ptr::addr_of_mut!(PTS);
+    let mut n = 0usize;
+    for q in 0..a.npts as usize {
+        let mut p = [0.0f32; 3];
+        let mut nn = [0.0f32; 3];
+        let mut depth = 0.0f32;
+        let mut cell = [0i32; 3];
+        let pt = core::slice::from_raw_parts(a.pts.add(q * 3), 3);
+        mv(&a.rot, pt, &mut p);
+        for k in 0..3 {
+            p[k] += a.pos[k];
+        }
+        p[1] -= 0.2;
+        let mut hit = probe(w, core::ptr::null(), &p, &mut nn, &mut depth, &mut cell);
+        if !hit {
+            for j in 0..MAX_BODIES {
+                let b = &w.body[j];
+                if j == index || !b.used || p[1] < b.lo[1] - 0.5 || p[1] > b.hi[1] + 0.5 || p[0] < b.lo[0] - 0.5
+                    || p[0] > b.hi[0] + 0.5 || p[2] < b.lo[2] - 0.5 || p[2] > b.hi[2] + 0.5 {
+                    continue;
+                }
+                let rel = [p[0] - b.pos[0], p[1] - b.pos[1], p[2] - b.pos[2]];
+                let mut l = [0.0f32; 3];
+                mtv(&b.rot, &rel, &mut l);
+                for k in 0..3 {
+                    l[k] += b.com[k];
+                }
+                if probe(w, b as *const Body, &l, &mut nn, &mut depth, &mut cell) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if hit && n < CAP {
+            pts[n] = [p[0], p[2]];
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return false;
+    }
+    let c = [a.pos[0], a.pos[2]];
+    let pts = &mut pts[..n];
+    pts.sort_unstable_by(|u, v| u[0].partial_cmp(&v[0]).unwrap_or(core::cmp::Ordering::Equal).then(u[1].partial_cmp(&v[1]).unwrap_or(core::cmp::Ordering::Equal)));
+    let hull = &mut *core::ptr::addr_of_mut!(HULL);
+    let cross = |o: [f32; 2], p: [f32; 2], q: [f32; 2]| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+    let mut k = 0usize;
+    for i in 0..n {
+        while k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0.0 {
+            k -= 1;
+        }
+        hull[k] = pts[i];
+        k += 1;
+    }
+    let lower = k + 1;
+    let mut i = n as isize - 2;
+    while i >= 0 {
+        while k >= lower && cross(hull[k - 2], hull[k - 1], pts[i as usize]) <= 0.0 {
+            k -= 1;
+        }
+        hull[k] = pts[i as usize];
+        k += 1;
+        i -= 1;
+    }
+    if k > 1 {
+        k -= 1; // последняя точка повторяет первую
+    }
+    let tol = 1.5f32;
+    if k >= 3 {
+        for i in 0..k {
+            let u = hull[i];
+            let v = hull[(i + 1) % k];
+            let len = sqrtf((v[0] - u[0]) * (v[0] - u[0]) + (v[1] - u[1]) * (v[1] - u[1])) + 1e-6;
+            if cross(u, v, c) / len < -tol {
+                return false;
+            }
+        }
+        return true;
+    }
+    // опора — точка или отрезок
+    let u = hull[0];
+    let v = if k >= 2 { hull[1] } else { hull[0] };
+    let (dx, dz) = (v[0] - u[0], v[1] - u[1]);
+    let l2 = dx * dx + dz * dz;
+    let t = if l2 > 1e-6 { clampf(((c[0] - u[0]) * dx + (c[1] - u[1]) * dz) / l2, 0.0, 1.0) } else { 0.0 };
+    let (ex, ez) = (u[0] + dx * t - c[0], u[1] + dz * t - c[1]);
+    sqrtf(ex * ex + ez * ez) <= tol
+}
+
 /// Вода выталкивает, тормозит и несёт по течению.
 unsafe fn buoyancy(wp: *mut World, bi: usize, dt: f32) {
     let w = &mut *wp;
@@ -1599,10 +1698,19 @@ pub unsafe extern "C" fn phys_step(wp: *mut World, dt: f32) -> f32 {
             } else {
                 b.still *= 0.9;
             }
-            if b.car == 0 && !b.uav && !b.bot && !(b.drone && w.drone.armed) && (b.still > 0.5 || (b.age > 14.0 && v < 3.5 && b.contacts != 0)) {
-                b.asleep = true;
-                b.vel = [0.0; 3];
-                b.ang = [0.0; 3];
+            if b.car == 0 && !b.uav && !b.bot && !(b.drone && w.drone.armed) && (b.still > 0.5 || (b.age > 14.0 && v < 3.5 && b.contacts != 0)) && b.check >= 0.0 {
+                if stable(&*(wp as *const World), i) {
+                    b.asleep = true;
+                    b.check = 0.0;
+                    b.vel = [0.0; 3];
+                    b.ang = [0.0; 3];
+                } else {
+                    b.check = -0.5; // опрокидывается: пусть падает, проверим позже
+                    b.still = 0.0;
+                }
+            }
+            if b.check < 0.0 {
+                b.check += STEP;
             }
             if b.pos[1] < -20.0 || b.pos[0] < -60.0 || b.pos[0] > SX as f32 + 60.0 || b.pos[2] < -60.0 || b.pos[2] > SZ as f32 + 60.0 {
                 free_body(b);
@@ -1693,7 +1801,7 @@ pub unsafe extern "C" fn phys_step(wp: *mut World, dt: f32) -> f32 {
             continue;
         }
         w.body[i].check = 0.0;
-        let held = if w.body[i].car != 0 { car_supported(wp, &w.body[i]) || supported(w, i) } else { supported(w, i) };
+        let held = if w.body[i].car != 0 { car_supported(wp, &w.body[i]) || supported(w, i) } else { stable(w, i) };
         // лёгкое всплывает, когда подходит вода
         let b = &w.body[i];
         let floats = w.nwet != 0 && crate::water::water_at(wp, b.pos.as_ptr()) && b.mass < 1.3 * b.count as f32;
